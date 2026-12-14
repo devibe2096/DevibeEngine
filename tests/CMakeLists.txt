@@ -1,0 +1,26 @@
+# Logic tests: no window or GPU needed.
+foreach(name ecs movement camera)
+  add_executable(test_${name} test_${name}.cpp)
+  target_link_libraries(test_${name} PRIVATE devibe_core)
+  devibe_set_warnings(test_${name})
+  devibe_setup_executable(test_${name})
+  set_target_properties(test_${name} PROPERTIES FOLDER "Tests")
+  add_test(NAME ${name} COMMAND test_${name})
+  set_tests_properties(${name} PROPERTIES LABELS "unit" TIMEOUT 60)
+endforeach()
+
+# Runs the real app hidden for 90 frames with simulated W+D keys and checks the
+# character really moved diagonally. Needs a GPU / OpenGL 3.3.
+add_test(NAME sandbox_diagonal_walk
+         COMMAND DevibeSandbox --hidden --demo --frames 90 --selftest)
+set_tests_properties(sandbox_diagonal_walk PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Proves AddressSanitizer is really active: this program has a memory bug on purpose,
+# and the test passes only if ASan stops it.
+if(DEVIBE_ENABLE_ASAN)
+  add_executable(asan_canary asan_canary.cpp)
+  devibe_setup_executable(asan_canary)
+  set_target_properties(asan_canary PROPERTIES FOLDER "Tests")
+  add_test(NAME asan_catches_memory_bug COMMAND asan_canary)
+  set_tests_properties(asan_catches_memory_bug PROPERTIES WILL_FAIL TRUE LABELS "asan" TIMEOUT 60)
+endif()

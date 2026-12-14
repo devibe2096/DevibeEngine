@@ -1,0 +1,25 @@
+# devibe_core: engine logic that needs no window or GPU (ECS, scene, math, image files).
+#              Tests link only this, so they run anywhere.
+add_library(devibe_core STATIC
+  src/core/image_io.cpp
+  src/scene/camera.cpp
+  src/scene/systems.cpp
+  src/scene/procedural.cpp)
+target_include_directories(devibe_core PUBLIC include)
+target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb)
+target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS)
+devibe_set_warnings(devibe_core)
+
+# devibe_runtime: window, keyboard, rendering backend, editor UI.
+# All graphics-API code is in src/render/<backend>/ (only OpenGL for now).
+add_library(devibe_runtime STATIC
+  src/platform/window_glfw.cpp
+  src/render/gl/gl_functions.cpp
+  src/render/gl/renderer_gl.cpp
+  src/render/gl/imgui_layer_gl.cpp)
+target_include_directories(devibe_runtime PRIVATE src)
+target_link_libraries(devibe_runtime PUBLIC devibe_core imgui PRIVATE glfw)
+target_compile_definitions(devibe_runtime PUBLIC GLFW_INCLUDE_NONE)
+devibe_set_warnings(devibe_runtime)
+
+set_target_properties(devibe_core devibe_runtime PROPERTIES FOLDER "Engine")

@@ -1,0 +1,50 @@
+#pragma once
+// Plain data components. Systems (systems.h) hold the behaviour.
+
+#include <glm/glm.hpp>
+
+#include "devibe/render/renderer.h"
+
+namespace devibe::scene {
+
+struct Transform {
+  glm::vec3 position{0.0f};
+};
+
+struct Velocity {
+  glm::vec3 value{0.0f};
+};
+
+// Marks the entity the keyboard moves.
+struct PlayerControl {
+  float speed = 5.0f;          // meters per second
+  float runMultiplier = 1.8f;  // while Shift is held
+};
+
+// A flat "paper" picture standing upright and always turned toward the camera.
+struct Billboard {
+  render::TextureHandle texture;
+  glm::vec2 size{1.0f, 1.5f};
+  glm::vec4 tint{1.0f};
+  bool flipX = false;       // mirror when walking left on screen
+  bool faceMovement = false;
+  float walkPhase = 0.0f;   // drives the little hop while walking
+  float hopHeight = 0.0f;   // 0 = no hop
+};
+
+// Soft round shadow on the ground under an entity.
+struct GroundShadow {
+  render::TextureHandle texture;
+  float radius = 0.5f;
+};
+
+// A mesh placed once in the world (e.g. the ground).
+struct StaticMesh {
+  render::MeshHandle mesh;
+  render::TextureHandle texture;
+  glm::mat4 model{1.0f};
+  glm::vec2 uvScale{1.0f};
+  glm::vec4 tint{1.0f};
+};
+
+}  // namespace devibe::scene
