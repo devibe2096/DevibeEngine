@@ -19,18 +19,24 @@ struct KeyMap {
 };
 
 constexpr KeyMap kKeyMap[] = {
-    {Key::W, GLFW_KEY_W},         {Key::A, GLFW_KEY_A},           {Key::S, GLFW_KEY_S},
-    {Key::D, GLFW_KEY_D},         {Key::Up, GLFW_KEY_UP},         {Key::Down, GLFW_KEY_DOWN},
-    {Key::Left, GLFW_KEY_LEFT},   {Key::Right, GLFW_KEY_RIGHT},   {Key::Q, GLFW_KEY_Q},
-    {Key::E, GLFW_KEY_E},         {Key::R, GLFW_KEY_R},           {Key::F, GLFW_KEY_F},
-    {Key::Z, GLFW_KEY_Z},         {Key::Y, GLFW_KEY_Y},
-    {Key::LeftShift, GLFW_KEY_LEFT_SHIFT}, {Key::LeftCtrl, GLFW_KEY_LEFT_CONTROL},
-    {Key::Space, GLFW_KEY_SPACE}, {Key::Escape, GLFW_KEY_ESCAPE}, {Key::Tab, GLFW_KEY_TAB},
-    {Key::Delete, GLFW_KEY_DELETE}, {Key::F1, GLFW_KEY_F1},       {Key::F2, GLFW_KEY_F2}, {Key::F3, GLFW_KEY_F3},
-    {Key::Backspace, GLFW_KEY_BACKSPACE}, {Key::Enter, GLFW_KEY_ENTER},
-    {Key::Num1, GLFW_KEY_1}, {Key::Num2, GLFW_KEY_2}, {Key::Num3, GLFW_KEY_3},
-    {Key::Num4, GLFW_KEY_4}, {Key::Num5, GLFW_KEY_5}, {Key::Num6, GLFW_KEY_6},
-    {Key::Num7, GLFW_KEY_7}, {Key::Num8, GLFW_KEY_8}, {Key::Num9, GLFW_KEY_9},
+    {Key::A, GLFW_KEY_A}, {Key::B, GLFW_KEY_B}, {Key::C, GLFW_KEY_C}, {Key::D, GLFW_KEY_D}, {Key::E, GLFW_KEY_E},
+    {Key::F, GLFW_KEY_F}, {Key::G, GLFW_KEY_G}, {Key::H, GLFW_KEY_H}, {Key::I, GLFW_KEY_I}, {Key::J, GLFW_KEY_J},
+    {Key::K, GLFW_KEY_K}, {Key::L, GLFW_KEY_L}, {Key::M, GLFW_KEY_M}, {Key::N, GLFW_KEY_N}, {Key::O, GLFW_KEY_O},
+    {Key::P, GLFW_KEY_P}, {Key::Q, GLFW_KEY_Q}, {Key::R, GLFW_KEY_R}, {Key::S, GLFW_KEY_S}, {Key::T, GLFW_KEY_T},
+    {Key::U, GLFW_KEY_U}, {Key::V, GLFW_KEY_V}, {Key::W, GLFW_KEY_W}, {Key::X, GLFW_KEY_X}, {Key::Y, GLFW_KEY_Y},
+    {Key::Z, GLFW_KEY_Z},
+    {Key::Num0, GLFW_KEY_0}, {Key::Num1, GLFW_KEY_1}, {Key::Num2, GLFW_KEY_2}, {Key::Num3, GLFW_KEY_3},
+    {Key::Num4, GLFW_KEY_4}, {Key::Num5, GLFW_KEY_5}, {Key::Num6, GLFW_KEY_6}, {Key::Num7, GLFW_KEY_7},
+    {Key::Num8, GLFW_KEY_8}, {Key::Num9, GLFW_KEY_9},
+    {Key::Up, GLFW_KEY_UP}, {Key::Down, GLFW_KEY_DOWN}, {Key::Left, GLFW_KEY_LEFT}, {Key::Right, GLFW_KEY_RIGHT},
+    {Key::LeftShift, GLFW_KEY_LEFT_SHIFT}, {Key::LeftCtrl, GLFW_KEY_LEFT_CONTROL}, {Key::LeftAlt, GLFW_KEY_LEFT_ALT},
+    {Key::Space, GLFW_KEY_SPACE}, {Key::Enter, GLFW_KEY_ENTER}, {Key::Escape, GLFW_KEY_ESCAPE},
+    {Key::Tab, GLFW_KEY_TAB}, {Key::Backspace, GLFW_KEY_BACKSPACE}, {Key::Delete, GLFW_KEY_DELETE},
+    {Key::Insert, GLFW_KEY_INSERT}, {Key::Home, GLFW_KEY_HOME}, {Key::End, GLFW_KEY_END},
+    {Key::PageUp, GLFW_KEY_PAGE_UP}, {Key::PageDown, GLFW_KEY_PAGE_DOWN},
+    {Key::F1, GLFW_KEY_F1}, {Key::F2, GLFW_KEY_F2}, {Key::F3, GLFW_KEY_F3}, {Key::F4, GLFW_KEY_F4},
+    {Key::F5, GLFW_KEY_F5}, {Key::F6, GLFW_KEY_F6}, {Key::F7, GLFW_KEY_F7}, {Key::F8, GLFW_KEY_F8},
+    {Key::F9, GLFW_KEY_F9}, {Key::F10, GLFW_KEY_F10}, {Key::F11, GLFW_KEY_F11}, {Key::F12, GLFW_KEY_F12},
 };
 
 }  // namespace
@@ -96,6 +102,7 @@ void Window::pollEvents() {
   // Right Ctrl / Shift count as the left ones (one "Ctrl" for shortcuts).
   if (glfwGetKey(impl_->handle, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS) input_.setDown(Key::LeftCtrl, true);
   if (glfwGetKey(impl_->handle, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS) input_.setDown(Key::LeftShift, true);
+  if (glfwGetKey(impl_->handle, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS) input_.setDown(Key::LeftAlt, true);
   if (glfwGetKey(impl_->handle, GLFW_KEY_BACKSPACE) == GLFW_PRESS) input_.setDown(Key::Delete, true);
   input_.setMouseDown(MouseButton::Left, glfwGetMouseButton(impl_->handle, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
   input_.setMouseDown(MouseButton::Right, glfwGetMouseButton(impl_->handle, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);

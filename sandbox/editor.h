@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "code_viewer.h"
+#include "input_panel.h"
 #include "devibe/canvas/canvas.h"
 #include "devibe/canvas/font.h"
 #include "devibe/core/ecs.h"
@@ -49,6 +50,8 @@ class Editor {
 
   // The game's UI layer (drawn over the game in Play mode). Test hooks too.
   canvas::CanvasLayer& hud() { return hud_; }
+  GameInput& gameInput() { return *gameInput_; }
+  void showInputSettings(bool show) { showInput_ = show; }
   bool reloadHud();
 
   void update(float dt);  // input and simulation
@@ -141,6 +144,9 @@ class Editor {
   canvas::CanvasLayer hud_;
   std::unique_ptr<canvas::CanvasRenderer> uiRenderer_;
   float playSpeed_ = 5.0f;
+  std::unique_ptr<GameInput> gameInput_;
+  bool showInput_ = false;
+  float jumpTime_ = -1.0f;  // seconds since the jump started (-1 = on the ground)
   bool alwaysRun_ = false;
   void updateHud();
 };

@@ -18,9 +18,10 @@
             "props": { "background": "#14141cd0" },
             "children": [
               { "type": "Label", "name": "Title", "props": { "text": "Devibe Engine", "color": "#ffffff" }, "children": [] },
-              { "type": "Label", "name": "Hint", "props": { "text": "WASD・矢印で歩く / Shift で走る / Tab で編集へ", "color": "#c8c8d4" }, "children": [] },
+              { "type": "Label", "name": "Hint", "props": { "text": "WASD・左スティックで歩く / Shift・X で走る / Tab で編集へ", "color": "#c8c8d4" }, "children": [] },
               { "type": "TextInput", "name": "NameInput", "props": { "text": "", "placeholder": "名前を入れて Enter" }, "children": [] },
-              { "type": "Label", "name": "Greeting", "props": { "text": "", "color": "#ffd866" }, "children": [] }
+              { "type": "Label", "name": "Greeting", "props": { "text": "", "color": "#ffd866" }, "children": [] },
+              { "type": "Label", "name": "LastAction", "props": { "text": "Space / A ボタンでジャンプ", "color": "#9fd3ff" }, "children": [] }
             ]
           },
           {

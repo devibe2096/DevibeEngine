@@ -1,5 +1,5 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene interchange canvas)
+foreach(name ecs movement camera scene interchange canvas input)
   add_executable(test_${name} test_${name}.cpp)
   target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})
@@ -26,6 +26,11 @@ set_tests_properties(sandbox_editor_mouse PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_game_ui
          COMMAND DevibeSandbox --hidden --new --ui-demo --frames 20 --selftest)
 set_tests_properties(sandbox_game_ui PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# A pretend Switch Pro controller: the stick walks, B (South) jumps, A (East) confirms.
+add_test(NAME sandbox_controller
+         COMMAND DevibeSandbox --hidden --new --pad-demo --frames 60 --selftest)
+set_tests_properties(sandbox_controller PROPERTIES LABELS "gpu" TIMEOUT 120)
 
 # Exports the starter scene for other engines (glTF / CSV / parameters) and reads it back.
 add_test(NAME sandbox_export

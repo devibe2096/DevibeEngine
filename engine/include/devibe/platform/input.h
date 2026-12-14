@@ -3,18 +3,30 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace devibe::platform {
 
+// Every key a game may bind. Letters/digits are by position on a US layout.
+#define DEVIBE_KEYS(KEY)                                                                          \
+  KEY(A) KEY(B) KEY(C) KEY(D) KEY(E) KEY(F) KEY(G) KEY(H) KEY(I) KEY(J) KEY(K) KEY(L) KEY(M) KEY(N) KEY(O) KEY(P) KEY(Q) KEY(R) KEY(S) \
+  KEY(T) KEY(U) KEY(V) KEY(W) KEY(X) KEY(Y) KEY(Z)                                                            \
+  KEY(Num0) KEY(Num1) KEY(Num2) KEY(Num3) KEY(Num4) KEY(Num5) KEY(Num6) KEY(Num7) KEY(Num8) KEY(Num9)               \
+  KEY(Up) KEY(Down) KEY(Left) KEY(Right)                                                                \
+  KEY(LeftShift) KEY(LeftCtrl) KEY(LeftAlt) KEY(Space) KEY(Enter) KEY(Escape) KEY(Tab) KEY(Backspace) KEY(Delete)  \
+  KEY(Insert) KEY(Home) KEY(End) KEY(PageUp) KEY(PageDown)                                                \
+  KEY(F1) KEY(F2) KEY(F3) KEY(F4) KEY(F5) KEY(F6) KEY(F7) KEY(F8) KEY(F9) KEY(F10) KEY(F11) KEY(F12)
+
 enum class Key : std::uint8_t {
-  W, A, S, D,
-  Up, Down, Left, Right,
-  Q, E, R, F, Z, Y,
-  LeftShift, LeftCtrl, Space, Escape, Tab, Delete, F1, F2, F3,
-  Backspace, Enter,
-  Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
+#define DEVIBE_KEY_ENUM(name) name,
+  DEVIBE_KEYS(DEVIBE_KEY_ENUM)
+#undef DEVIBE_KEY_ENUM
   Count
 };
+
+// "Space", "W", "Num1" ... (the enum names). Used in input settings files.
+const char* keyName(Key k);
+bool keyFromName(std::string_view name, Key& out);
 
 enum class MouseButton : std::uint8_t { Left, Right, Middle, Count };
 

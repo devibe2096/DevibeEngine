@@ -9,6 +9,7 @@
 //   --demo              play mode, simulated W+D (diagonal walk) for 1 s
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
+//   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --ui-demo           Play mode with a scripted mouse on the game UI (slider, check box, typing, button)
 //   --export DIR        write glTF / CSV / parameters for other engines into DIR
 //                       (with --selftest: read scene.gltf and objects.csv back and compare)
@@ -56,6 +57,8 @@ struct Options {
   bool selftest = false;
   int codeTab = -1;
   bool uiDemo = false;
+  bool padDemo = false;
+  bool inputPanel = false;
   int codeLine = 0;
   std::string scene, root, save, screenshot, codeFile, codeSearch, exportDir;
 };
@@ -80,6 +83,8 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--save")) o.save = next();
     else if (!std::strcmp(a, "--export")) o.exportDir = next();
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
+    else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
+    else if (!std::strcmp(a, "--input-panel")) o.inputPanel = true;
     else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
   }
   return o;
@@ -204,6 +209,30 @@ struct UiDemo {
   }
 };
 
+// A pretend Switch Pro controller for --pad-demo: stick to walk, buttons to jump and confirm.
+struct PadDemo {
+  bool walkOk = false, jumpOk = false, confirmOk = false;
+  glm::vec3 start{0.0f};
+
+  void step(int frame, app::Editor& ed) {
+    if (frame == 0) ed.setMode(app::Mode::Play);
+    const ecs::Entity player = scene::findPlayer(ed.registry());
+    const glm::vec3 pos = ed.registry().get<scene::Transform>(player).position;
+    if (frame == 1) start = pos;
+    input::PadState pad;
+    pad.connected = true;
+    pad.type = input::PadType::SwitchPro;
+    pad.name = "Pretend Switch Pro";
+    if (frame >= 1 && frame < 30) pad.axes[static_cast<std::size_t>(input::PadAxis::LeftX)] = 1.0f;  // stick right
+    if (frame == 30) walkOk = glm::distance(glm::vec2(pos.x, pos.z), glm::vec2(start.x, start.z)) > 1.0f;
+    if (frame == 32) pad.buttons[static_cast<std::size_t>(input::PadButton::South)] = true;  // "B" on Switch: jump
+    if (frame == 38) jumpOk = pos.y > 0.3f;
+    if (frame == 50) pad.buttons[static_cast<std::size_t>(input::PadButton::East)] = true;  // "A" on Switch: confirm
+    if (frame == 52) confirmOk = ed.hud().text("LastAction").value_or("").find("決定") != std::string::npos;
+    ed.gameInput().simulatePad(0, pad);
+  }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -230,12 +259,13 @@ int main(int argc, char** argv) {
   std::error_code ec;
   if (!opt.scene.empty()) {
     if (!editor.openScene(fs::absolute(opt.scene))) return 1;
-  } else if (!opt.newScene && !opt.demo && !opt.editDemo && !opt.uiDemo && fs::exists(mainScene, ec)) {
+  } else if (!opt.newScene && !opt.demo && !opt.editDemo && !opt.uiDemo && !opt.padDemo && fs::exists(mainScene, ec)) {
     editor.openScene(mainScene);
   } else {
     editor.newScene();
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
+  if (opt.inputPanel) editor.showInputSettings(true);
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
@@ -248,6 +278,7 @@ int main(int argc, char** argv) {
   const float startYaw = editor.camera().yawDeg;
   EditDemo editDemo;
   UiDemo uiDemo;
+  PadDemo padDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -260,6 +291,7 @@ int main(int argc, char** argv) {
     }
     if (opt.editDemo) editDemo.step(frame, editor, in);
     if (opt.uiDemo) uiDemo.step(frame, editor, in);
+    if (opt.padDemo) padDemo.step(frame, editor);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
@@ -323,6 +355,15 @@ int main(int argc, char** argv) {
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
     }
+  }
+  if (opt.padDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("controller: the left stick walks", padDemo.walkOk);
+    report("controller: jump button (B on Switch = South) jumps", padDemo.jumpOk);
+    report("controller: confirm is A on Switch (East)", padDemo.confirmOk);
   }
   if (opt.uiDemo) {
     auto report = [&](const char* what, bool v) {

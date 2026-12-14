@@ -76,6 +76,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   if (fs::exists(root_ / "game" / "ui" / "components", ec)) uiCatalog_.loadDirectory(toUtf8(root_ / "game" / "ui" / "components"));
   if (!uiFont_.loadSystemFont()) std::fprintf(stderr, "[UI] no system font found; UI text will be empty\n");
   uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(root_ / "game"));
+  gameInput_ = std::make_unique<GameInput>(root_ / "game" / "input.json");
   reloadHud();
 }
 
@@ -455,6 +456,7 @@ void Editor::update(float dt) {
     pc->runMultiplier = settings_.playerRunMultiplier;
   }
 
+  gameInput_->update(in);
   if (in.pressed(Key::F3) && mode_ == Mode::Play) hud_.visible = !hud_.visible;
   if (mode_ == Mode::Play) {
     updateHud();
@@ -489,19 +491,46 @@ void Editor::updatePlay(float dt) {
     setMode(Mode::Edit);
     return;
   }
-  updateCameraControls(dt, keys, !io.WantCaptureMouse && !hud_.wantsMouse());
+  const input::ActionState& act = gameInput_->state();
+  // camera: mouse wheel zooms; look_* actions (Q/E keys, right stick) turn and tilt
+  updateCameraControls(dt, false, !io.WantCaptureMouse && !hud_.wantsMouse());
+  if (keys) {
+    camera_.yawDeg = wrapDegrees(camera_.yawDeg + (act.value("look_right") - act.value("look_left")) * 90.0f * dt);
+    camera_.pitchDeg = std::clamp(camera_.pitchDeg + (act.value("look_down") - act.value("look_up")) * 45.0f * dt, 20.0f, 85.0f);
+    if (act.pressed("menu") && !in.pressed(Key::Escape)) hud_.visible = !hud_.visible;
+  }
 
   scene::MoveInput move;
   if (keys) {
-    move.axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up), in.down(Key::S) || in.down(Key::Down),
-                                        in.down(Key::A) || in.down(Key::Left), in.down(Key::D) || in.down(Key::Right));
-    move.run = in.down(Key::LeftShift) != alwaysRun_;
+    move.axis = act.vector("move_left", "move_right", "move_down", "move_up");
+    move.run = act.down("run") != alwaysRun_;
   }
   scene::playerControlSystem(reg_, move, camera_.yawDeg);
   scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
-  scene::billboardAnimationSystem(reg_, camera_.yawDeg, dt);
   const ecs::Entity player = scene::findPlayer(reg_);
-  camera_.target = scene::smoothFollow(camera_.target, reg_.get<scene::Transform>(player).position,
+  // a simple hop on "jump" (no physics yet: up and down on a curve, landing where the ground is)
+  auto& t = reg_.get<scene::Transform>(player);
+  if (keys && act.pressed("jump") && jumpTime_ < 0.0f) jumpTime_ = 0.0f;
+  float hop = 0.0f;  // height above the ground this frame (while in the air you can step onto higher blocks)
+  if (jumpTime_ >= 0.0f) {
+    constexpr float kJumpDuration = 0.5f, kJumpHeight = 1.0f;
+    jumpTime_ += dt;
+    const float u = std::min(jumpTime_ / kJumpDuration, 1.0f);
+    hop = 4.0f * kJumpHeight * u * (1.0f - u);
+    t.position.y += hop;
+    if (u >= 1.0f) jumpTime_ = -1.0f;
+  }
+  for (const char* name : {"jump", "confirm", "cancel", "menu", "run"}) {
+    if (act.pressed(name)) {
+      const input::ActionDef* def = gameInput_->map().find(name);
+      hud_.set("LastAction", "text", "押された操作: " + (def ? def->labelJa : std::string(name)) +
+                                         (act.lastDevice() == input::ActionState::Device::Pad
+                                              ? "（" + std::string(input::padTypeName(act.lastPadType())) + "）"
+                                              : "（キーボード）"));
+    }
+  }
+  scene::billboardAnimationSystem(reg_, camera_.yawDeg, dt);
+  camera_.target = scene::smoothFollow(camera_.target, t.position - glm::vec3{0.0f, hop, 0.0f},
                                        settings_.followSharpness, dt);
 }
 
@@ -652,6 +681,7 @@ void Editor::drawUi() {
   drawStatusBar(ja);
   drawFilePopups(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
+  if (showInput_) gameInput_->drawSettings(&showInput_, ja);
 }
 
 void Editor::drawToolPanel(bool ja) {
@@ -667,6 +697,10 @@ void Editor::drawToolPanel(bool ja) {
     if (ImGui::Button(hud_.visible ? T(ja, "ゲーム UI を隠す (F3)", "Hide game UI (F3)")
                                    : T(ja, "ゲーム UI を出す (F3)", "Show game UI (F3)")))
       hud_.visible = !hud_.visible;
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "操作の割り当て", "Input map"))) showInput_ = !showInput_;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", gameInput_->status().c_str());
     ImGui::SameLine();
     if (ImGui::Button(T(ja, "UI を読み直す", "Reload UI"))) {
       if (reloadHud()) setStatus("game/ui/hud.ui.json を読み直しました");
@@ -747,6 +781,7 @@ void Editor::drawToolPanel(bool ja) {
 
   ImGui::SeparatorText(T(ja, "開発者向け", "Developer"));
   if (ImGui::Button(T(ja, "コードを見る (F2)", "Code (F2)"), ImVec2{full, 0})) showCodeViewer(!showCode_);
+  if (ImGui::Button(T(ja, "操作の割り当て（キー・コントローラー）", "Input map"), ImVec2{full, 0})) showInput_ = !showInput_;
   ImGui::TextDisabled("%.0f FPS / %s / %s %u", ImGui::GetIO().Framerate, renderer_.backendName(),
                       T(ja, "描画", "draws"), renderer_.drawCallsLastFrame());
   ImGui::End();
@@ -866,7 +901,7 @@ void Editor::drawStatusBar(bool ja) {
                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
   const char* hint = "";
   if (mode_ == Mode::Play) {
-    hint = T(ja, "プレイ中: WASD 移動（斜めも）/ Shift 走る / Q,E カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
+    hint = T(ja, "プレイ中: WASD・左スティック 移動 / Shift 走る / Space ジャンプ / Q,E・右スティック カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
              "Play: WASD move / Shift run / Q,E camera / Esc or Tab back to edit");
   } else if (tool_ == Tool::Place) {
     hint = T(ja, "置く: 左クリックで置く（積み重ねOK）/ R 向き / Esc 選ぶ道具へ / 右ドラッグ・WASD で視点移動 / ホイール ズーム",

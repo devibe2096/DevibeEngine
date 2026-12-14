@@ -37,6 +37,29 @@ FetchContent_Declare(json
 
 FetchContent_MakeAvailable(glfw glm imgui stb json)
 
+# SDL3: game controllers (Xbox / PlayStation / Switch Pro / ...). Only its gamepad part is used;
+# the window stays on GLFW. Turn off with -DDEVIBE_WITH_SDL3=OFF.
+option(DEVIBE_WITH_SDL3 "Game controllers through SDL3" ON)
+if(DEVIBE_WITH_SDL3)
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+  set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+  set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+  set(SDL_GPU OFF CACHE BOOL "" FORCE)
+  set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+  set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(SDL3
+    URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(SDL3)
+  if(TARGET SDL3-static)
+    set_target_properties(SDL3-static PROPERTIES FOLDER "ThirdParty")
+  endif()
+endif()
+
 # ImGui has no CMake file of its own.
 add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/imgui.cpp

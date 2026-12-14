@@ -4,6 +4,8 @@ add_library(devibe_core STATIC
   src/core/image_io.cpp
   src/core/build_log.cpp
   src/core/diff.cpp
+  src/platform/keys.cpp
+  src/input/actions.cpp
   src/interchange/gltf.cpp
   src/canvas/font.cpp
   src/canvas/canvas.cpp
@@ -27,10 +29,15 @@ add_library(devibe_runtime STATIC
   src/platform/window_glfw.cpp
   src/render/gl/gl_functions.cpp
   src/render/gl/renderer_gl.cpp
-  src/render/gl/imgui_layer_gl.cpp)
+  src/render/gl/imgui_layer_gl.cpp
+  src/input/gamepad_sdl3.cpp)
 target_include_directories(devibe_runtime PRIVATE src)
 target_link_libraries(devibe_runtime PUBLIC devibe_core imgui PRIVATE glfw)
 target_compile_definitions(devibe_runtime PUBLIC GLFW_INCLUDE_NONE)
+if(DEVIBE_WITH_SDL3)
+  target_link_libraries(devibe_runtime PRIVATE SDL3::SDL3-static)
+  target_compile_definitions(devibe_runtime PRIVATE DEVIBE_HAS_SDL3)
+endif()
 devibe_set_warnings(devibe_runtime)
 
 set_target_properties(devibe_core devibe_runtime PROPERTIES FOLDER "Engine")
