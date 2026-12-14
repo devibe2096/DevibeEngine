@@ -3,7 +3,7 @@
 //
 // World convention: Y is up, the ground is the XZ plane.
 // yawDeg   = which side we look from (0 = camera sits on +Z looking toward -Z)
-// pitchDeg = how steeply we look down (90 = straight down)
+// pitchDeg = how steeply we look down (90 = straight down, 0 = level, -90 = from below)
 
 #include <glm/glm.hpp>
 

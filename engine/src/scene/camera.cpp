@@ -9,14 +9,17 @@ namespace devibe::scene {
 
 glm::vec3 OrbitCamera::position() const {
   const float yaw = glm::radians(yawDeg);
-  const float pitch = glm::radians(std::clamp(pitchDeg, 1.0f, 89.0f));
+  const float pitch = glm::radians(std::clamp(pitchDeg, -90.0f, 90.0f));
   const glm::vec3 offset{std::sin(yaw) * std::cos(pitch), std::sin(pitch),
                          std::cos(yaw) * std::cos(pitch)};
   return target + offset * distance;
 }
 
 glm::mat4 OrbitCamera::view() const {
-  return glm::lookAt(position(), target, glm::vec3{0.0f, 1.0f, 0.0f});
+  // Looking straight down (or up) the usual "up" is parallel to the view: use "forward on the
+  // ground" as the screen's up instead, so the top view is not turned randomly.
+  const glm::vec3 up = std::abs(pitchDeg) > 89.5f ? groundForward(yawDeg) : glm::vec3{0.0f, 1.0f, 0.0f};
+  return glm::lookAt(position(), target, up);
 }
 
 glm::mat4 OrbitCamera::projection(float aspect) const {

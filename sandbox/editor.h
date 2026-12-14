@@ -146,6 +146,15 @@ class Editor {
   float playSpeed_ = 5.0f;
   std::unique_ptr<GameInput> gameInput_;
   bool showInput_ = false;
+  // corner axes: turning smoothly to the chosen view
+  struct ViewTurn {
+    float fromYaw = 0, fromPitch = 0, toYaw = 0, toPitch = 0, t = 1.0f;
+  } viewTurn_;
+  bool orthoFromAxes_ = false;  // went orthographic because of an axis click: back to perspective on orbit
+  void updateViewTurn(float dt);
+ public:
+  void lookFromAxis(int axis, bool positive);
+ private:
   float jumpTime_ = -1.0f;  // seconds since the jump started (-1 = on the ground)
   bool alwaysRun_ = false;
   void updateHud();

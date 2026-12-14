@@ -75,3 +75,26 @@ TEST_CASE(shadow_is_soft) {
   CHECK(img.alphaAt(0, 0) == 0);
   CHECK(img.alphaAt(32, 32) > img.alphaAt(32, 56));
 }
+
+TEST_CASE(straight_views_from_every_side) {
+  devibe::scene::OrbitCamera cam;
+  cam.target = {1, 0, 2};
+  // top view: camera right above, the screen's up is "forward" on the ground, nothing is NaN
+  cam.yawDeg = 0.0f;
+  cam.pitchDeg = 90.0f;
+  const glm::mat4 v = cam.view();
+  for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < 4; ++r) CHECK(std::isfinite(v[c][r]));
+  CHECK_NEAR(cam.position().x, 1.0f, 1e-4f);
+  CHECK(cam.position().y > 10.0f);
+  const glm::vec3 screenUp = glm::vec3(glm::transpose(v)[1]);  // camera's up axis in world space
+  CHECK_NEAR(screenUp.z, -1.0f, 1e-4f);                          // forward (-Z) is up on screen
+  // side view from +X: camera on the +X side, level with the target
+  cam.yawDeg = 90.0f;
+  cam.pitchDeg = 0.0f;
+  CHECK(cam.position().x > 10.0f);
+  CHECK_NEAR(cam.position().y, 0.0f, 1e-4f);
+  // from below
+  cam.pitchDeg = -90.0f;
+  CHECK(cam.position().y < -10.0f);
+}

@@ -10,6 +10,7 @@
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
+//   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
 //   --ui-demo           Play mode with a scripted mouse on the game UI (slider, check box, typing, button)
 //   --export DIR        write glTF / CSV / parameters for other engines into DIR
 //                       (with --selftest: read scene.gltf and objects.csv back and compare)
@@ -59,6 +60,7 @@ struct Options {
   bool uiDemo = false;
   bool padDemo = false;
   bool inputPanel = false;
+  std::string lookFrom;  // "+x" "-x" "+y" "-y" "+z" "-z": like clicking the corner axes
   int codeLine = 0;
   std::string scene, root, save, screenshot, codeFile, codeSearch, exportDir;
 };
@@ -85,6 +87,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
     else if (!std::strcmp(a, "--input-panel")) o.inputPanel = true;
+    else if (!std::strcmp(a, "--look-from")) o.lookFrom = next();
     else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
   }
   return o;
@@ -266,6 +269,7 @@ int main(int argc, char** argv) {
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.inputPanel) editor.showInputSettings(true);
+  if (opt.lookFrom.size() == 2) editor.lookFromAxis(opt.lookFrom[1] - 'x', opt.lookFrom[0] == '+');
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);

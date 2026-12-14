@@ -15,6 +15,7 @@
 #include "devibe/scene/systems.h"
 #include "devibe/ui/imgui_layer.h"
 #include "os_open.h"
+#include "view_axes.h"
 
 namespace devibe::app {
 namespace {
@@ -468,12 +469,43 @@ void Editor::update(float dt) {
   scene::syncSceneObjects(reg_, mode_ == Mode::Edit ? selected_ : ecs::kNullEntity, time_);
 }
 
+void Editor::lookFromAxis(int axis, bool positive) {
+  const AxisView v = axisView(axis, positive);
+  viewTurn_.fromYaw = camera_.yawDeg;
+  viewTurn_.fromPitch = camera_.pitchDeg;
+  viewTurn_.toYaw = camera_.yawDeg + wrapDegrees(v.yawDeg - camera_.yawDeg);  // the short way round
+  viewTurn_.toPitch = v.pitchDeg;
+  viewTurn_.t = 0.0f;
+  if (!camera_.orthographic) {
+    camera_.orthoHeight = camera_.distance * 2.0f * std::tan(glm::radians(camera_.fovDeg) * 0.5f);
+    camera_.orthographic = true;  // straight views are easier to read without perspective (like Blender/Unreal)
+    orthoFromAxes_ = true;
+  }
+  setStatus(std::string(v.nameJa) + " から見ています（回すと元の見え方に戻ります）");
+}
+
+void Editor::updateViewTurn(float dt) {
+  if (viewTurn_.t >= 1.0f) return;
+  viewTurn_.t = std::min(1.0f, viewTurn_.t + dt / 0.25f);
+  const float e = 1.0f - (1.0f - viewTurn_.t) * (1.0f - viewTurn_.t);  // ease out
+  camera_.yawDeg = viewTurn_.fromYaw + (viewTurn_.toYaw - viewTurn_.fromYaw) * e;
+  camera_.pitchDeg = viewTurn_.fromPitch + (viewTurn_.toPitch - viewTurn_.fromPitch) * e;
+  if (viewTurn_.t >= 1.0f) camera_.yawDeg = wrapDegrees(camera_.yawDeg);
+}
+
 void Editor::updateCameraControls(float dt, bool allowKeys, bool allowMouse) {
   platform::Input& in = window_.input();
-  if (allowKeys) {
+  updateViewTurn(dt);
+  if (allowKeys && (in.down(Key::Q) || in.down(Key::E))) {
     if (in.down(Key::Q)) camera_.yawDeg -= 90.0f * dt;
     if (in.down(Key::E)) camera_.yawDeg += 90.0f * dt;
     camera_.yawDeg = wrapDegrees(camera_.yawDeg);
+    viewTurn_.t = 1.0f;
+    if (orthoFromAxes_) {
+      camera_.orthographic = false;
+      orthoFromAxes_ = false;
+      if (std::abs(camera_.pitchDeg) < 15.0f || std::abs(camera_.pitchDeg) > 89.0f) camera_.pitchDeg = settings_.cameraPitchDeg;
+    }
   }
   if (allowMouse && in.scrollY() != 0.0f) {
     const float zoom = std::pow(0.9f, in.scrollY());
@@ -682,6 +714,20 @@ void Editor::drawUi() {
   drawFilePopups(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
+  if (mode_ == Mode::Edit) {
+    // corner axes, bottom right above the status bar
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float r = 46.0f;
+    const glm::vec2 center{vp->WorkPos.x + vp->WorkSize.x - r - 30.0f, vp->WorkPos.y + vp->WorkSize.y - r - 70.0f};
+    if (auto v = drawViewAxes(camera_.view(), center, r, ja)) {
+      for (int a = 0; a < 3; ++a) {
+        for (bool pos : {true, false}) {
+          const AxisView c = axisView(a, pos);
+          if (c.yawDeg == v->yawDeg && c.pitchDeg == v->pitchDeg) lookFromAxis(a, pos);
+        }
+      }
+    }
+  }
 }
 
 void Editor::drawToolPanel(bool ja) {
