@@ -10,6 +10,7 @@
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
 //   --code-tab N        open the code viewer on tab N (0 files, 1 changes, 2 errors)
+//   --code-file F       open the code viewer on file F (--code-line N, --code-search TEXT)
 //   --selftest          check the demo result, exit code 1 on failure
 //   --screenshot FILE   save the last frame as PNG
 
@@ -49,7 +50,8 @@ struct Options {
   bool editDemo = false;
   bool selftest = false;
   int codeTab = -1;
-  std::string scene, root, save, screenshot;
+  int codeLine = 0;
+  std::string scene, root, save, screenshot, codeFile, codeSearch;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -64,6 +66,9 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--edit-demo")) o.editDemo = true;
     else if (!std::strcmp(a, "--selftest")) o.selftest = true;
     else if (!std::strcmp(a, "--code-tab")) o.codeTab = std::atoi(next().c_str());
+    else if (!std::strcmp(a, "--code-file")) o.codeFile = next();
+    else if (!std::strcmp(a, "--code-line")) o.codeLine = std::atoi(next().c_str());
+    else if (!std::strcmp(a, "--code-search")) o.codeSearch = next();
     else if (!std::strcmp(a, "--scene")) o.scene = next();
     else if (!std::strcmp(a, "--root")) o.root = next();
     else if (!std::strcmp(a, "--save")) o.save = next();
@@ -185,6 +190,11 @@ int main(int argc, char** argv) {
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
+  if (!opt.codeFile.empty()) {
+    editor.showCodeViewer(true, 0);
+    editor.codeViewer().openFile(opt.codeFile, opt.codeLine);
+    if (!opt.codeSearch.empty()) editor.codeViewer().setSearch(opt.codeSearch);
+  }
 
   const float startYaw = editor.camera().yawDeg;
   EditDemo editDemo;

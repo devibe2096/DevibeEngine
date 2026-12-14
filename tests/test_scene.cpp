@@ -3,6 +3,7 @@
 #include <glm/glm.hpp>
 
 #include "devibe/core/build_log.h"
+#include "devibe/core/diff.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
 #include "devibe/scene/procedural.h"
@@ -235,4 +236,59 @@ TEST_CASE(build_log_parsing) {
     CHECK(!msgs[1].isError && msgs[1].line == 3);
     CHECK(msgs[2].isError && msgs[2].file == "/home/u/c.cpp" && msgs[2].line == 40);
   }
+}
+
+TEST_CASE(diff_line_numbers) {
+  const std::string diff =
+      "diff --git a/x.txt b/x.txt\n"
+      "index 1..2 100644\n"
+      "--- a/x.txt\n"
+      "+++ b/x.txt\n"
+      "@@ -3,3 +3,4 @@\n"
+      " three\n"
+      "-four\n"
+      "+FOUR\n"
+      "+four and a half\n"
+      " five\n";
+  const auto lines = annotateUnifiedDiff(diff);
+  CHECK(lines.size() == 10);
+  if (lines.size() == 10) {
+    CHECK(lines[0].kind == DiffLine::Kind::FileHeader);
+    CHECK(lines[3].kind == DiffLine::Kind::NewFile && lines[3].file == "x.txt");
+    CHECK(lines[4].kind == DiffLine::Kind::Hunk);
+    CHECK(lines[5].kind == DiffLine::Kind::Context && lines[5].oldLine == 3 && lines[5].newLine == 3);
+    CHECK(lines[6].kind == DiffLine::Kind::Removed && lines[6].oldLine == 4 && lines[6].newLine == 0);
+    CHECK(lines[7].kind == DiffLine::Kind::Added && lines[7].newLine == 4 && lines[7].oldLine == 0);
+    CHECK(lines[8].kind == DiffLine::Kind::Added && lines[8].newLine == 5);
+    CHECK(lines[9].kind == DiffLine::Kind::Context && lines[9].oldLine == 5 && lines[9].newLine == 6);
+    CHECK(lines[9].file == "x.txt");
+  }
+}
+
+TEST_CASE(diff_change_marks_with_no_context) {
+  // What "git diff -U0" prints: line 2 replaced, line 5 added, old line 8 deleted (after new line 7).
+  const std::string diff =
+      "--- a/x.txt\n"
+      "+++ b/x.txt\n"
+      "@@ -2 +2 @@\n"
+      "-old two\n"
+      "+new two\n"
+      "@@ -4,0 +5 @@\n"
+      "+added five\n"
+      "@@ -7 +7,0 @@\n"
+      "-gone\n";
+  const auto marks = lineChangesFromDiff(diff, 10);
+  CHECK(marks.size() == 10);
+  if (marks.size() == 10) {
+    CHECK(marks[0] == LineChange::None);
+    CHECK(marks[1] == LineChange::Modified);
+    CHECK(marks[4] == LineChange::Added);
+    CHECK(marks[6] == LineChange::DeletedAfter);
+    CHECK(marks[7] == LineChange::None);
+  }
+  // Deleting the first line marks line 1; a diff of nothing marks nothing.
+  const auto top = lineChangesFromDiff("@@ -1 +0,0 @@\n-first\n", 3);
+  CHECK(top[0] == LineChange::DeletedAfter);
+  const auto none = lineChangesFromDiff("", 3);
+  CHECK(none[0] == LineChange::None && none[1] == LineChange::None && none[2] == LineChange::None);
 }
