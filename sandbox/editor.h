@@ -1,0 +1,122 @@
+#pragma once
+// The scene editor: place / pick / move objects with the mouse, edit their numbers,
+// save and load scenes, and switch to Play to walk around.
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "code_viewer.h"
+#include "devibe/core/ecs.h"
+#include "devibe/scene/camera.h"
+#include "devibe/scene/scene_data.h"
+#include "devibe/scene/scene_world.h"
+
+namespace devibe::platform {
+class Window;
+}
+namespace devibe::render {
+class Renderer;
+}
+namespace devibe::ui {
+class ImGuiLayer;
+}
+
+namespace devibe::app {
+
+enum class Mode { Edit, Play };
+enum class Tool { Select, Place };
+
+class Editor {
+ public:
+  Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
+         std::filesystem::path projectRoot);
+
+  void newScene();  // the starter layout
+  bool openScene(const std::filesystem::path& path);
+  bool saveScene(const std::filesystem::path& path);
+
+  void update(float dt);  // input and simulation
+  void render();          // the 3D view
+  void drawUi();          // the panels
+
+  // --- for scripted demos / tests ---
+  void setMode(Mode mode);
+  void setTool(Tool tool) { tool_ = tool; }
+  void setPlaceKind(scene::PrefabKind kind) { placeKind_ = kind; tool_ = Tool::Place; }
+  void showCodeViewer(bool show, int tab = 0);
+  void select(ecs::Entity e) { selected_ = e; }
+  ecs::Entity selected() const { return selected_; }
+  Mode mode() const { return mode_; }
+  ecs::Registry& registry() { return reg_; }
+  scene::OrbitCamera& camera() { return camera_; }
+  const scene::SceneSettings& settings() const { return settings_; }
+  std::vector<scene::ObjectData> objects() { return scene::collectObjects(reg_); }
+  std::optional<glm::vec3> groundPointUnderPixel(glm::vec2 pixel) const;
+  CodeViewer& codeViewer() { return code_; }
+
+ private:
+  void updateEdit(float dt);
+  void updatePlay(float dt);
+  void updateCameraControls(float dt, bool allowKeys, bool allowMouse);
+  void commitEdit();
+  void applyUndoState(const std::vector<scene::ObjectData>& state);
+  void deleteSelected();
+  void duplicateSelected();
+  void rotateSelected(float degrees);
+  void settingsFromCamera();
+  void cameraFromSettings();
+  void setStatus(const std::string& text);
+
+  void drawToolPanel(bool ja);
+  void drawInspector(bool ja);
+  void drawStatusBar(bool ja);
+  void drawFilePopups(bool ja);
+
+  platform::Window& window_;
+  render::Renderer& renderer_;
+  ui::ImGuiLayer& imgui_;
+  std::filesystem::path root_;
+  std::filesystem::path sceneDir_;
+
+  ecs::Registry reg_;
+  scene::SceneAssets assets_;
+  scene::OrbitCamera camera_;
+  scene::SceneSettings settings_;
+  scene::EditHistory history_;
+
+  Mode mode_ = Mode::Edit;
+  Tool tool_ = Tool::Select;
+  scene::PrefabKind placeKind_ = scene::PrefabKind::Cube;
+  float placeYawDeg_ = 0.0f;
+  ecs::Entity selected_ = ecs::kNullEntity;
+  std::optional<scene::ObjectData> ghost_;
+  std::vector<scene::ObjectData> playSnapshot_;
+
+  // dragging
+  bool dragging_ = false;
+  bool dragMoved_ = false;
+  float dragPlaneY_ = 0.0f;
+  glm::vec2 dragOffset_{0.0f};
+  bool panning_ = false;
+  glm::vec3 panAnchor_{0.0f};
+  bool uniformScale_ = true;
+
+  // file
+  std::filesystem::path currentFile_;
+  bool dirty_ = false;
+  bool openPopup_ = false, saveAsPopup_ = false;
+  char saveAsName_[128] = "main";
+  std::vector<std::filesystem::path> sceneFiles_;
+
+  // ui
+  bool showPanels_ = true;
+  bool showCode_ = false;
+  std::string status_;
+  float statusTime_ = 0.0f;
+  float time_ = 0.0f;
+  CodeViewer code_;
+};
+
+}  // namespace devibe::app

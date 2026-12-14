@@ -1,0 +1,238 @@
+#include <cmath>
+
+#include <glm/glm.hpp>
+
+#include "devibe/core/build_log.h"
+#include "devibe/scene/components.h"
+#include "devibe/scene/picking.h"
+#include "devibe/scene/procedural.h"
+#include "devibe/scene/scene_data.h"
+#include "devibe/scene/scene_world.h"
+#include "test_framework.h"
+
+using namespace devibe;
+using namespace devibe::scene;
+
+namespace {
+void checkMesh(const MeshData& m) {
+  CHECK(!m.vertices.empty());
+  CHECK(m.indices.size() % 3 == 0);
+  for (std::uint32_t i : m.indices) CHECK(i < m.vertices.size());
+  for (const auto& v : m.vertices) {
+    CHECK(v.position.x >= -0.5001f && v.position.x <= 0.5001f);
+    CHECK(v.position.y >= -0.0001f && v.position.y <= 1.0001f);
+    CHECK(v.position.z >= -0.5001f && v.position.z <= 0.5001f);
+    CHECK(std::abs(glm::length(v.normal) - 1.0f) < 1e-3f);
+  }
+}
+}  // namespace
+
+TEST_CASE(prototype_shapes_fit_their_box) {
+  checkMesh(makeCubeMesh());
+  checkMesh(makeRampMesh());
+  checkMesh(makeCylinderMesh());
+  checkMesh(makeConeMesh());
+  checkMesh(makeSphereMesh());
+}
+
+TEST_CASE(every_prefab_has_a_unique_id) {
+  for (const PrefabInfo& a : allPrefabs()) {
+    CHECK(prefabFromId(a.id).has_value());
+    CHECK(*prefabFromId(a.id) == a.kind);
+    CHECK(&prefabInfo(a.kind) == &a);
+  }
+  CHECK(!prefabFromId("no_such_thing").has_value());
+}
+
+TEST_CASE(mouse_at_screen_center_points_at_camera_target) {
+  for (bool ortho : {false, true}) {
+    OrbitCamera cam;
+    cam.orthographic = ortho;
+    cam.target = {3.0f, 0.0f, -2.0f};
+    const Ray ray = rayFromScreen(cam, 16.0f / 9.0f, {0.0f, 0.0f});
+    const auto hit = intersectGround(ray);
+    CHECK(hit.has_value());
+    CHECK_NEAR(hit->x, 3.0, 1e-3);
+    CHECK_NEAR(hit->z, -2.0, 1e-3);
+  }
+}
+
+TEST_CASE(pixel_to_ndc) {
+  const glm::vec2 c = pixelToNdc({640, 360}, {1280, 720});
+  CHECK_NEAR(c.x, 0.0, 1e-6);
+  CHECK_NEAR(c.y, 0.0, 1e-6);
+  const glm::vec2 tl = pixelToNdc({0, 0}, {1280, 720});
+  CHECK_NEAR(tl.x, -1.0, 1e-6);
+  CHECK_NEAR(tl.y, 1.0, 1e-6);  // top of the window is +1
+}
+
+TEST_CASE(ray_box_hits_and_misses) {
+  const Ray down{{0.0f, 10.0f, 0.0f}, {0.0f, -1.0f, 0.0f}};
+  const glm::mat4 m = shapeModelMatrix({0, 0, 0}, 30.0f, {2, 3, 2});
+  const auto hit = intersectBox(down, m, {-0.5f, 0, -0.5f}, {0.5f, 1, 0.5f});
+  CHECK(hit.has_value());
+  CHECK_NEAR(*hit, 7.0, 1e-3);  // top of a 3 m tall box
+  const Ray away{{5.0f, 10.0f, 5.0f}, {0.0f, -1.0f, 0.0f}};
+  CHECK(!intersectBox(away, m, {-0.5f, 0, -0.5f}, {0.5f, 1, 0.5f}).has_value());
+}
+
+TEST_CASE(snap_to_grid) {
+  CHECK_NEAR(snapToGrid(1.26f, 0.5f), 1.5, 1e-6);
+  CHECK_NEAR(snapToGrid(-0.74f, 0.5f), -0.5, 1e-6);
+  CHECK_NEAR(snapToGrid(1.26f, 0.0f), 1.26, 1e-6);
+}
+
+TEST_CASE(scene_json_round_trip) {
+  SceneData s;
+  s.settings.cameraYawDeg = -30.0f;
+  s.settings.playerSpeed = 7.5f;
+  s.settings.gridSnap = false;
+  s.objects.push_back(makeDefaultObject(PrefabKind::Player));
+  ObjectData ramp = makeDefaultObject(PrefabKind::Ramp, {1.5f, 0.0f, -2.0f});
+  ramp.yawDeg = 90.0f;
+  ramp.color = {0.1f, 0.2f, 0.3f, 0.5f};
+  s.objects.push_back(ramp);
+
+  SceneData back;
+  std::string error;
+  CHECK(sceneFromJson(sceneToJson(s), back, &error));
+  CHECK(back.settings == s.settings);
+  CHECK(back.objects == s.objects);
+}
+
+TEST_CASE(scene_json_rejects_bad_files_politely) {
+  SceneData out;
+  std::string error;
+  CHECK(!sceneFromJson("{ this is not json", out, &error));
+  CHECK(!error.empty());
+  CHECK(!sceneFromJson(R"({"format":"something-else"})", out, &error));
+  CHECK(!sceneFromJson(R"({"format":"devibe-scene","version":999})", out, &error));
+  CHECK(!sceneFromJson(R"({"format":"devibe-scene","version":1,"objects":[{"kind":"cube","position":[1,2]}]})", out, &error));
+}
+
+TEST_CASE(scene_json_skips_unknown_kinds_and_fills_defaults) {
+  SceneData out;
+  std::string error;
+  int skipped = 0;
+  CHECK(sceneFromJson(R"({"format":"devibe-scene","version":1,
+      "objects":[{"kind":"dragon"},{"kind":"plate","position":[1,0,1]}]})",
+                      out, &error, &skipped));
+  CHECK(skipped == 1);
+  CHECK(out.objects.size() == 1);
+  CHECK(out.objects[0].scale == prefabInfo(PrefabKind::Plate).defaultScale);
+}
+
+TEST_CASE(undo_redo_history) {
+  EditHistory h;
+  std::vector<ObjectData> a{makeDefaultObject(PrefabKind::Player)};
+  h.reset(a);
+  auto b = a;
+  b.push_back(makeDefaultObject(PrefabKind::Cube));
+  h.commit(b);
+  h.commit(b);  // no change -> no extra step
+  CHECK(h.canUndo());
+  CHECK(h.undo() == a);
+  CHECK(!h.canUndo());
+  CHECK(h.redo() == b);
+  CHECK(!h.canRedo());
+}
+
+TEST_CASE(load_objects_keeps_exactly_one_player) {
+  ecs::Registry reg;
+  const SceneAssets assets{};
+  loadObjects(reg, assets, {makeDefaultObject(PrefabKind::Cube)});
+  CHECK(findPlayer(reg) != ecs::kNullEntity);
+  loadObjects(reg, assets, {makeDefaultObject(PrefabKind::Player), makeDefaultObject(PrefabKind::Player)});
+  int players = 0;
+  for (const auto& o : collectObjects(reg)) players += o.kind == PrefabKind::Player ? 1 : 0;
+  CHECK(players == 1);
+}
+
+TEST_CASE(collect_keeps_order_after_reload) {
+  ecs::Registry reg;
+  const SceneAssets assets{};
+  std::vector<ObjectData> objs{makeDefaultObject(PrefabKind::Player), makeDefaultObject(PrefabKind::Cube, {1, 0, 0}),
+                               makeDefaultObject(PrefabKind::Tree, {2, 0, 0}), makeDefaultObject(PrefabKind::Cone, {3, 0, 0})};
+  loadObjects(reg, assets, objs);
+  reg.destroy(objectEntities(reg)[1]);
+  auto now = collectObjects(reg);
+  loadObjects(reg, assets, now);
+  CHECK(collectObjects(reg) == now);
+}
+
+TEST_CASE(blocks_stack_and_ramps_slope) {
+  ecs::Registry reg;
+  const SceneAssets assets{};
+  spawnObject(reg, assets, makeDefaultObject(PrefabKind::Cube, {0, 0, 0}));
+  ObjectData plate = makeDefaultObject(PrefabKind::Plate, {0, 1, 0});  // 0.2 thick, on the cube
+  spawnObject(reg, assets, plate);
+  CHECK_NEAR(surfaceHeightAt(reg, {0, 0}), 1.2, 1e-4);
+  CHECK_NEAR(surfaceHeightAt(reg, {0.8f, 0}), 1.2, 1e-4);  // plate is 2 m wide, cube only 1 m
+  CHECK_NEAR(surfaceHeightAt(reg, {5, 5}), 0.0, 1e-6);
+
+  ecs::Registry r2;
+  ObjectData ramp = makeDefaultObject(PrefabKind::Ramp, {0, 0, 0});
+  ramp.scale = {1, 1, 2};
+  spawnObject(r2, assets, ramp);
+  CHECK_NEAR(surfaceHeightAt(r2, {0, 0.99f}), 0.005, 0.01);  // low end
+  CHECK_NEAR(surfaceHeightAt(r2, {0, 0}), 0.5, 1e-3);        // middle
+  CHECK_NEAR(surfaceHeightAt(r2, {0, -0.99f}), 0.995, 0.01);  // high end
+}
+
+TEST_CASE(player_walks_up_ramps_but_not_through_walls) {
+  const SceneAssets assets{};
+  {  // a 1 m wall in the way: the player stops in front of it
+    ecs::Registry reg;
+    loadObjects(reg, assets, {makeDefaultObject(PrefabKind::Player), makeDefaultObject(PrefabKind::Cube, {0, 0, -2})});
+    const ecs::Entity p = findPlayer(reg);
+    reg.get<Velocity>(p).value = {0, 0, -5};
+    for (int i = 0; i < 60; ++i) walkOnTerrainSystem(reg, 1.0f / 60.0f, 20.0f);
+    const glm::vec3 pos = reg.get<Transform>(p).position;
+    CHECK(pos.z > -1.5f);  // the cube starts at z = -1.5
+    CHECK_NEAR(pos.y, 0.0, 1e-6);
+  }
+  {  // a gentle ramp: the player climbs it
+    ecs::Registry reg;
+    ObjectData ramp = makeDefaultObject(PrefabKind::Ramp, {0, 0, -3});
+    ramp.scale = {2, 0.5f, 4};
+    loadObjects(reg, assets, {makeDefaultObject(PrefabKind::Player), ramp});
+    const ecs::Entity p = findPlayer(reg);
+    reg.get<Velocity>(p).value = {0, 0, -3};
+    for (int i = 0; i < 60; ++i) walkOnTerrainSystem(reg, 1.0f / 60.0f, 20.0f);
+    const glm::vec3 pos = reg.get<Transform>(p).position;
+    CHECK_NEAR(pos.z, -3.0, 1e-3);
+    CHECK(pos.y > 0.2f);  // up on the slope
+  }
+}
+
+TEST_CASE(picking_finds_the_nearest_object) {
+  ecs::Registry reg;
+  const SceneAssets assets{};
+  const ecs::Entity low = spawnObject(reg, assets, makeDefaultObject(PrefabKind::Cube, {0, 0, 0}));
+  const ecs::Entity top = spawnObject(reg, assets, makeDefaultObject(PrefabKind::Cube, {0, 1, 0}));
+  const Ray down{{0.0f, 10.0f, 0.0f}, {0.0f, -1.0f, 0.0f}};
+  auto hit = pickObject(reg, down, 45.0f);
+  CHECK(hit.has_value());
+  CHECK(hit->entity == top);
+  reg.destroy(top);
+  hit = pickObject(reg, down, 45.0f);
+  CHECK(hit && hit->entity == low);
+}
+
+TEST_CASE(build_log_parsing) {
+  const std::string log =
+      "  devibe_core.vcxproj -> C:\\x\\devibe_core.lib\n"
+      "C:\\x\\engine\\src\\a.cpp(12,7): error C2065: 'foo': undeclared identifier [C:\\x\\p.vcxproj]\r\n"
+      "C:\\x\\engine\\src\\a.cpp(12,7): error C2065: 'foo': undeclared identifier [C:\\x\\p.vcxproj]\n"
+      "C:\\x\\b.h(3): warning C4100: 'x': unreferenced parameter\n"
+      "/home/u/c.cpp:40:2: error: expected ';' after expression\n";
+  const auto msgs = parseBuildLog(log);
+  CHECK(msgs.size() == 3);
+  if (msgs.size() == 3) {
+    CHECK(msgs[0].isError && msgs[0].line == 12 && msgs[0].column == 7 && msgs[0].code == "C2065");
+    CHECK(msgs[0].file == "C:\\x\\engine\\src\\a.cpp");
+    CHECK(msgs[0].text == "'foo': undeclared identifier");
+    CHECK(!msgs[1].isError && msgs[1].line == 3);
+    CHECK(msgs[2].isError && msgs[2].file == "/home/u/c.cpp" && msgs[2].line == 40);
+  }
+}

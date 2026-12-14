@@ -31,6 +31,10 @@ void readValue(const json& j, const char* key, T& out) {
   if (j.contains(key) && !j.at(key).is_null()) out = j.at(key).get<T>();
 }
 
+std::filesystem::path toPath(const std::string& utf8) {
+  return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
 }  // namespace
 
 ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position) {
@@ -135,7 +139,7 @@ bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, 
 }
 
 bool saveSceneFile(const std::string& path, const SceneData& scene, std::string* error) {
-  const std::filesystem::path p = std::filesystem::u8path(path);
+  const std::filesystem::path p = toPath(path);
   std::error_code ec;
   if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
   // write to a temp file first, then replace: a crash never leaves a half-written scene
@@ -161,7 +165,7 @@ bool saveSceneFile(const std::string& path, const SceneData& scene, std::string*
 }
 
 bool loadSceneFile(const std::string& path, SceneData& out, std::string* error, int* skipped) {
-  std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+  std::ifstream f(toPath(path), std::ios::binary);
   if (!f) {
     if (error) *error = "ファイルが開けません: " + path;
     return false;

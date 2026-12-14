@@ -34,7 +34,9 @@ function Step([string]$title, [scriptblock]$block) {
 
 function Build([string]$preset, [string]$buildPreset) {
   Step "準備 ($preset)" { & $cmake --preset $preset | Out-Null }
-  Step "ビルド ($buildPreset)" { & $cmake --build --preset $buildPreset -- /m /v:minimal /nologo }
+  # The build log is kept so the in-app code viewer can list errors and jump to them.
+  $log = Join-Path $root 'build\last_build.log'
+  Step "ビルド ($buildPreset)" { & $cmake --build --preset $buildPreset -- /m /v:minimal /nologo "/flp:LogFile=$log;Verbosity=minimal;Encoding=UTF-8" }
 }
 
 switch ($Task) {

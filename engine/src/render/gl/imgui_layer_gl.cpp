@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <utility>
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -63,6 +64,24 @@ bool ImGuiLayer::init(platform::Window& window, render::Renderer& /*renderer*/) 
   if (!japaneseFont_) {
     io.Fonts->AddFontDefault();
     std::printf("[UI] No Japanese font found; panels use English.\n");
+  }
+
+  // Code font: a fixed-width Latin font, with a fixed-width Japanese font merged in for comments.
+  const std::pair<const char*, const char*> codeFonts[] = {
+      {"C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/msgothic.ttc"},
+      {"/System/Library/Fonts/Menlo.ttc", nullptr},
+      {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", nullptr},
+  };
+  for (const auto& [latin, japanese] : codeFonts) {
+    std::error_code ec;
+    if (!std::filesystem::exists(std::filesystem::path(latin), ec)) continue;
+    codeFont_ = io.Fonts->AddFontFromFileTTF(latin, 16.0f);
+    if (codeFont_ && japanese && std::filesystem::exists(std::filesystem::path(japanese), ec)) {
+      ImFontConfig merge;
+      merge.MergeMode = true;
+      io.Fonts->AddFontFromFileTTF(japanese, 16.0f, &merge);
+    }
+    if (codeFont_) break;
   }
 
   auto* glfwWindow = static_cast<GLFWwindow*>(window.nativeHandle());

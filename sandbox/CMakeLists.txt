@@ -1,4 +1,4 @@
-add_executable(DevibeSandbox main.cpp)
+add_executable(DevibeSandbox main.cpp editor.cpp editor.h code_viewer.cpp code_viewer.h)
 target_link_libraries(DevibeSandbox PRIVATE devibe_runtime)
 devibe_set_warnings(DevibeSandbox)
 devibe_setup_executable(DevibeSandbox)

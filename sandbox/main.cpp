@@ -1,192 +1,162 @@
-// Devibe Sandbox: first playable goal.
-// Oblique top-down camera over a 3D ground, a paper-like character moved with the keyboard
-// (diagonals included), and an ImGui panel to tweak things live.
+// Devibe Sandbox: scene editor + play mode.
 //
 // Command line (used by tests and screenshots):
 //   --frames N          quit after N frames (fixed 1/60 s steps)
 //   --hidden            no visible window
-//   --demo              simulated keys: W+D (diagonal) for the first second
+//   --new               start from the starter scene (ignore scenes/main.scene.json)
+//   --scene FILE        open this scene file
+//   --root DIR          project folder (default: found automatically)
+//   --demo              play mode, simulated W+D (diagonal walk) for 1 s
+//   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
+//   --save FILE         (with --edit-demo) save, reload and compare
+//   --code-tab N        open the code viewer on tab N (0 files, 1 changes, 2 errors)
 //   --selftest          check the demo result, exit code 1 on failure
 //   --screenshot FILE   save the last frame as PNG
 
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 
-#include "devibe/core/ecs.h"
 #include "devibe/core/image_io.h"
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
-#include "devibe/scene/camera.h"
 #include "devibe/scene/components.h"
-#include "devibe/scene/procedural.h"
-#include "devibe/scene/systems.h"
+#include "devibe/scene/picking.h"
+#include "devibe/scene/scene_world.h"
 #include "devibe/ui/imgui_layer.h"
+#include "editor.h"
 
 using namespace devibe;
 using platform::Key;
+using platform::MouseButton;
+namespace fs = std::filesystem;
 
 namespace {
 
-constexpr float kWorldHalf = 20.0f;  // ground is 40 m x 40 m
 constexpr float kFixedDt = 1.0f / 60.0f;
 constexpr int kDemoMoveFrames = 60;
 
 struct Options {
   int frames = -1;
   bool hidden = false;
+  bool newScene = false;
   bool demo = false;
+  bool editDemo = false;
   bool selftest = false;
-  std::string screenshot;
+  int codeTab = -1;
+  std::string scene, root, save, screenshot;
 };
 
 Options parseOptions(int argc, char** argv) {
   Options o;
   for (int i = 1; i < argc; ++i) {
     const char* a = argv[i];
-    if (!std::strcmp(a, "--frames") && i + 1 < argc) o.frames = std::atoi(argv[++i]);
+    auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
+    if (!std::strcmp(a, "--frames")) o.frames = std::atoi(next().c_str());
     else if (!std::strcmp(a, "--hidden")) o.hidden = true;
+    else if (!std::strcmp(a, "--new")) o.newScene = true;
     else if (!std::strcmp(a, "--demo")) o.demo = true;
+    else if (!std::strcmp(a, "--edit-demo")) o.editDemo = true;
     else if (!std::strcmp(a, "--selftest")) o.selftest = true;
-    else if (!std::strcmp(a, "--screenshot") && i + 1 < argc) o.screenshot = argv[++i];
+    else if (!std::strcmp(a, "--code-tab")) o.codeTab = std::atoi(next().c_str());
+    else if (!std::strcmp(a, "--scene")) o.scene = next();
+    else if (!std::strcmp(a, "--root")) o.root = next();
+    else if (!std::strcmp(a, "--save")) o.save = next();
+    else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
   }
   return o;
 }
 
-render::TextureHandle upload(render::Renderer& r, const scene::Image& img, bool repeat = false) {
-  render::TextureDesc d;
-  d.width = img.width;
-  d.height = img.height;
-  d.rgba = img.rgba.data();
-  d.pixelated = true;
-  d.repeat = repeat;
-  return r.createTexture(d);
-}
-
-render::MeshHandle upload(render::Renderer& r, const scene::MeshData& m) {
-  return r.createMesh(m.vertices, m.indices);
-}
-
-struct World {
-  scene::SceneMeshes meshes;
-  ecs::Entity player = ecs::kNullEntity;
-};
-
-World buildWorld(ecs::Registry& reg, render::Renderer& r) {
-  World w;
-  w.meshes.billboardQuad = upload(r, scene::makeBillboardQuad());
-  w.meshes.groundQuad = upload(r, scene::makeGroundQuad());
-  const auto groundTex = upload(r, scene::makeCheckerImage(), true);
-  const auto characterTex = upload(r, scene::makePaperCharacterImage());
-  const auto treeTex = upload(r, scene::makePaperTreeImage());
-  const auto shadowTex = upload(r, scene::makeShadowImage());
-
-  // Ground: 40 m square, one checker cell per meter.
-  const ecs::Entity ground = reg.create();
-  reg.emplace<scene::StaticMesh>(
-      ground, w.meshes.groundQuad, groundTex,
-      glm::scale(glm::mat4{1.0f}, glm::vec3{kWorldHalf * 2.0f, 1.0f, kWorldHalf * 2.0f}),
-      glm::vec2{kWorldHalf, kWorldHalf}, glm::vec4{1.0f});
-
-  // Paper trees scattered with a fixed seed (same layout every run).
-  std::uint32_t seed = 12345;
-  auto rnd = [&seed]() {
-    seed = seed * 1664525u + 1013904223u;
-    return static_cast<float>(seed >> 8) / static_cast<float>(1u << 24);
+fs::path findProjectRoot(const Options& opt, const char* argv0) {
+  if (!opt.root.empty()) return fs::absolute(opt.root);
+  std::error_code ec;
+  auto search = [&](fs::path p) -> fs::path {
+    for (; !p.empty(); p = p.parent_path()) {
+      if (fs::exists(p / "engine" / "include" / "devibe", ec)) return p;
+      if (p == p.parent_path()) break;
+    }
+    return {};
   };
-  for (int placed = 0; placed < 30;) {
-    const glm::vec3 p{(rnd() * 2.0f - 1.0f) * 18.0f, 0.0f, (rnd() * 2.0f - 1.0f) * 18.0f};
-    if (glm::length(p) < 4.0f) continue;
-    const float s = 0.8f + rnd() * 0.6f;
-    const ecs::Entity tree = reg.create();
-    reg.emplace<scene::Transform>(tree, p);
-    reg.emplace<scene::Billboard>(tree, treeTex, glm::vec2{1.6f, 2.4f} * s);
-    reg.emplace<scene::GroundShadow>(tree, shadowTex, 0.75f * s);
-    ++placed;
-  }
-
-  // The player: a paper cut-out person.
-  w.player = reg.create();
-  reg.emplace<scene::Transform>(w.player, glm::vec3{0.0f});
-  reg.emplace<scene::Velocity>(w.player);
-  reg.emplace<scene::PlayerControl>(w.player);
-  scene::Billboard body{characterTex, {1.0f, 1.5f}};
-  body.faceMovement = true;
-  body.hopHeight = 0.12f;
-  reg.emplace<scene::Billboard>(w.player, body);
-  reg.emplace<scene::GroundShadow>(w.player, shadowTex, 0.45f);
-  return w;
+  if (auto r = search(fs::current_path(ec)); !r.empty()) return r;
+  if (auto r = search(fs::absolute(argv0, ec).parent_path()); !r.empty()) return r;
+  return fs::current_path(ec);
 }
 
-struct PanelState {
-  bool visible = true;
-  float followSharpness = 8.0f;
-  float rotateSpeedDeg = 90.0f;
+// Scripted mouse/keyboard for --edit-demo. Everything is checked at the end.
+struct EditDemo {
+  glm::vec2 pixel{0.0f};
+  glm::vec3 expectedCube{0.0f};
+  std::size_t objectsBefore = 0;
+  bool placedOk = false, pickedOk = false, undoOk = false, redoOk = false, dragOk = false;
+  float xBeforeDrag = 0.0f;
+
+  static std::size_t countCubes(app::Editor& ed) {
+    std::size_t n = 0;
+    for (const auto& o : ed.objects()) n += o.kind == scene::PrefabKind::Cube ? 1 : 0;
+    return n;
+  }
+
+  void step(int frame, app::Editor& ed, platform::Input& in) {
+    const glm::vec2 size{in.windowWidth(), in.windowHeight()};
+    if (frame == 0) {
+      pixel = {size.x * 0.62f, size.y * 0.64f};
+      objectsBefore = countCubes(ed);
+    }
+    bool left = false, ctrl = false, z = false, y = false;
+    glm::vec2 mouse = pixel;
+    if (frame == 1) ed.setPlaceKind(scene::PrefabKind::Cube);
+    if (frame == 3) {
+      const auto g = ed.groundPointUnderPixel(pixel);
+      const float grid = ed.settings().gridSnap ? ed.settings().gridSize : 0.0f;
+      expectedCube = {scene::snapToGrid(g->x, grid), 0.0f, scene::snapToGrid(g->z, grid)};
+      expectedCube.y = scene::surfaceHeightAt(ed.registry(), {expectedCube.x, expectedCube.z});
+    }
+    if (frame == 4) left = true;  // click: place
+    if (frame == 6) {
+      placedOk = countCubes(ed) == objectsBefore + 1 && ed.registry().valid(ed.selected()) &&
+                 glm::length(ed.registry().get<scene::Transform>(ed.selected()).position - expectedCube) < 1e-3f;
+      ed.setTool(app::Tool::Select);
+      ed.select(ecs::kNullEntity);
+    }
+    if (frame == 8) left = true;  // click: pick the cube
+    if (frame == 10) {
+      const ecs::Entity s = ed.selected();
+      pickedOk = ed.registry().valid(s) &&
+                 ed.registry().get<scene::SceneObject>(s).kind == scene::PrefabKind::Cube &&
+                 glm::length(ed.registry().get<scene::Transform>(s).position - expectedCube) < 1e-3f;
+    }
+    if (frame == 12) ctrl = z = true;  // undo
+    if (frame == 14) undoOk = countCubes(ed) == objectsBefore;
+    if (frame == 16) ctrl = y = true;  // redo
+    if (frame == 18) redoOk = countCubes(ed) == objectsBefore + 1;
+    if (frame >= 20 && frame <= 32) {  // drag 80 px to the right
+      left = frame < 32;
+      mouse = pixel + glm::vec2{frame >= 22 ? std::min(80.0f, (frame - 21) * 10.0f) : 0.0f, 0.0f};
+      if (frame == 21 && ed.registry().valid(ed.selected()))
+        xBeforeDrag = ed.registry().get<scene::Transform>(ed.selected()).position.x;
+    }
+    if (frame == 34 && ed.registry().valid(ed.selected())) {
+      const glm::vec3 p = ed.registry().get<scene::Transform>(ed.selected()).position;
+      dragOk = std::abs(p.x - xBeforeDrag) > 0.4f || std::abs(p.z - expectedCube.z) > 0.4f;
+    }
+    in.setMousePosition(mouse.x, mouse.y);
+    in.setMouseDown(MouseButton::Left, left);
+    in.setDown(Key::LeftCtrl, ctrl);
+    in.setDown(Key::Z, z);
+    in.setDown(Key::Y, y);
+  }
 };
-
-void drawPanel(PanelState& ps, bool ja, scene::OrbitCamera& cam, ecs::Registry& reg,
-               ecs::Entity player, const render::Renderer& renderer) {
-  auto T = [ja](const char* jp, const char* en) { return ja ? jp : en; };
-  ImGui::SetNextWindowPos(ImVec2{12, 12}, ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSize(ImVec2{340, 0}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin(T("Devibe Engine 設定", "Devibe Engine"), &ps.visible)) {
-    ImGui::End();
-    return;
-  }
-  const ImGuiIO& io = ImGui::GetIO();
-  ImGui::Text("%.0f FPS (%.2f ms)", io.Framerate, 1000.0f / (io.Framerate > 0 ? io.Framerate : 1));
-  ImGui::Text("%s: %s / %s: %u", T("描画", "Renderer"), renderer.backendName(),
-              T("描画回数", "Draw calls"), renderer.drawCallsLastFrame());
-  ImGui::Text("%s: %zu", T("エンティティ数", "Entities"), reg.aliveCount());
-
-  if (ImGui::CollapsingHeader(T("プレイヤー", "Player"), ImGuiTreeNodeFlags_DefaultOpen)) {
-    auto& t = reg.get<scene::Transform>(player);
-    auto& pc = reg.get<scene::PlayerControl>(player);
-    ImGui::Text("%s: (%.2f, %.2f)", T("位置 X,Z", "Position X,Z"), t.position.x, t.position.z);
-    ImGui::SliderFloat(T("歩く速さ", "Walk speed"), &pc.speed, 1.0f, 15.0f, "%.1f m/s");
-    ImGui::SliderFloat(T("走る倍率", "Run x"), &pc.runMultiplier, 1.0f, 3.0f, "%.1f");
-    if (ImGui::Button(T("中央に戻す", "Back to center"))) t.position = glm::vec3{0.0f};
-  }
-
-  if (ImGui::CollapsingHeader(T("カメラ", "Camera"), ImGuiTreeNodeFlags_DefaultOpen)) {
-    ImGui::SliderFloat(T("向き", "Yaw"), &cam.yawDeg, -180.0f, 180.0f, "%.0f deg");
-    ImGui::SliderFloat(T("見下ろす角度", "Pitch"), &cam.pitchDeg, 15.0f, 89.0f, "%.0f deg");
-    ImGui::SliderFloat(T("距離", "Distance"), &cam.distance, 4.0f, 40.0f, "%.1f m");
-    ImGui::Checkbox(T("平行投影（遠近なし）", "Orthographic"), &cam.orthographic);
-    if (cam.orthographic) {
-      ImGui::SliderFloat(T("映す高さ", "Ortho height"), &cam.orthoHeight, 4.0f, 40.0f, "%.1f m");
-    } else {
-      ImGui::SliderFloat(T("画角", "FOV"), &cam.fovDeg, 15.0f, 90.0f, "%.0f deg");
-    }
-    ImGui::SliderFloat(T("追従の速さ", "Follow"), &ps.followSharpness, 1.0f, 30.0f, "%.1f");
-    ImGui::SliderFloat(T("回転の速さ", "Rotate speed"), &ps.rotateSpeedDeg, 30.0f, 360.0f, "%.0f deg/s");
-    if (ImGui::Button(T("カメラを初期値に", "Reset camera"))) {
-      const glm::vec3 target = cam.target;
-      cam = scene::OrbitCamera{};
-      cam.target = target;
-    }
-  }
-
-  if (ImGui::CollapsingHeader(T("操作", "Controls"), ImGuiTreeNodeFlags_DefaultOpen)) {
-    ImGui::TextUnformatted(T("WASD / 矢印: 移動（2つ同時押しで斜め）", "WASD / arrows: move (two keys = diagonal)"));
-    ImGui::TextUnformatted(T("Shift: 走る", "Shift: run"));
-    ImGui::TextUnformatted(T("Q / E: カメラを回す", "Q / E: rotate camera"));
-    ImGui::TextUnformatted(T("マウスホイール: ズーム", "Mouse wheel: zoom"));
-    ImGui::TextUnformatted(T("F1: このパネルの表示切替 / Esc: 終了", "F1: toggle panel / Esc: quit"));
-  }
-  ImGui::End();
-}
 
 }  // namespace
 
 int main(int argc, char** argv) {
   const Options opt = parseOptions(argc, argv);
+  const fs::path root = findProjectRoot(opt, argv[0]);
 
   platform::WindowDesc wd;
   wd.title = "Devibe Engine";
@@ -201,17 +171,25 @@ int main(int argc, char** argv) {
   if (!renderer->init(*window)) return 1;
   ui::ImGuiLayer imgui;
   if (!imgui.init(*window, *renderer)) return 1;
+  ImGui::GetIO().IniFilename = opt.frames > 0 ? nullptr : "imgui.ini";
 
-  ecs::Registry reg;
-  const World world = buildWorld(reg, *renderer);
-  scene::OrbitCamera camera;
-  camera.target = reg.get<scene::Transform>(world.player).position;
-  PanelState panel;
+  app::Editor editor(*window, *renderer, imgui, root);
+  const fs::path mainScene = root / "scenes" / "main.scene.json";
+  std::error_code ec;
+  if (!opt.scene.empty()) {
+    if (!editor.openScene(fs::absolute(opt.scene))) return 1;
+  } else if (!opt.newScene && !opt.demo && !opt.editDemo && fs::exists(mainScene, ec)) {
+    editor.openScene(mainScene);
+  } else {
+    editor.newScene();
+  }
+  if (opt.demo) editor.setMode(app::Mode::Play);
+  if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
 
-  const float startYaw = camera.yawDeg;
+  const float startYaw = editor.camera().yawDeg;
+  EditDemo editDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
-
   while (!window->shouldClose()) {
     window->pollEvents();
     platform::Input& in = window->input();
@@ -220,91 +198,70 @@ int main(int argc, char** argv) {
       in.setDown(Key::W, moving);
       in.setDown(Key::D, moving);
     }
+    if (opt.editDemo) editDemo.step(frame, editor, in);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
     dt = glm::clamp(dt, 0.0f, 0.1f);
     lastTime = now;
 
-    const ImGuiIO& io = ImGui::GetIO();
-    const bool keyboardForGame = opt.demo || !io.WantCaptureKeyboard;
-    const bool mouseForGame = !io.WantCaptureMouse;
+    editor.update(dt);
+    editor.render();
+    imgui.beginFrame();
+    editor.drawUi();
+    imgui.endFrame();
 
-    if (keyboardForGame) {
-      if (in.pressed(Key::Escape)) window->requestClose();
-      if (in.pressed(Key::F1)) panel.visible = !panel.visible;
-      if (in.down(Key::Q)) camera.yawDeg -= panel.rotateSpeedDeg * dt;
-      if (in.down(Key::E)) camera.yawDeg += panel.rotateSpeedDeg * dt;
-      if (camera.yawDeg > 180.0f) camera.yawDeg -= 360.0f;
-      if (camera.yawDeg < -180.0f) camera.yawDeg += 360.0f;
-    }
-    if (mouseForGame && in.scrollY() != 0.0f) {
-      const float zoom = std::pow(0.9f, in.scrollY());
-      camera.distance = glm::clamp(camera.distance * zoom, 4.0f, 40.0f);
-      camera.orthoHeight = glm::clamp(camera.orthoHeight * zoom, 4.0f, 40.0f);
-    }
-
-    scene::MoveInput move;
-    if (keyboardForGame) {
-      move.axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up),
-                                          in.down(Key::S) || in.down(Key::Down),
-                                          in.down(Key::A) || in.down(Key::Left),
-                                          in.down(Key::D) || in.down(Key::Right));
-      move.run = in.down(Key::LeftShift);
-    }
-
-    scene::playerControlSystem(reg, move, camera.yawDeg);
-    scene::movementSystem(reg, dt, kWorldHalf - 0.5f);
-    scene::billboardAnimationSystem(reg, camera.yawDeg, dt);
-    camera.target = scene::smoothFollow(camera.target, reg.get<scene::Transform>(world.player).position,
-                                        panel.followSharpness, dt);
-
-    const int fbw = window->framebufferWidth();
-    const int fbh = window->framebufferHeight();
-    if (fbw > 0 && fbh > 0) {
-      const float aspect = static_cast<float>(fbw) / static_cast<float>(fbh);
-      renderer->beginFrame(fbw, fbh, glm::vec4{0.66f, 0.80f, 0.92f, 1.0f});
-      renderer->setViewProjection(camera.projection(aspect) * camera.view());
-      scene::renderSceneSystem(reg, *renderer, camera, world.meshes);
-      renderer->endFrame();
-
-      imgui.beginFrame();
-      if (panel.visible) drawPanel(panel, imgui.hasJapaneseFont(), camera, reg, world.player, *renderer);
-      imgui.endFrame();
-
-      const bool lastFrame = opt.frames > 0 && frame + 1 >= opt.frames;
-      if (lastFrame && !opt.screenshot.empty()) {
-        const auto pixels = renderer->readPixels(fbw, fbh);
-        if (writePng(opt.screenshot, fbw, fbh, pixels)) {
-          std::printf("Screenshot saved: %s\n", opt.screenshot.c_str());
-        } else {
-          std::fprintf(stderr, "Could not save screenshot: %s\n", opt.screenshot.c_str());
-        }
+    const bool lastFrame = opt.frames > 0 && frame + 1 >= opt.frames;
+    if (lastFrame && !opt.screenshot.empty()) {
+      const int w = window->framebufferWidth(), h = window->framebufferHeight();
+      if (writePng(opt.screenshot, w, h, renderer->readPixels(w, h))) {
+        std::printf("Screenshot saved: %s\n", opt.screenshot.c_str());
+      } else {
+        std::fprintf(stderr, "Could not save screenshot: %s\n", opt.screenshot.c_str());
       }
     }
     window->swapBuffers();
-
     ++frame;
     if (opt.frames > 0 && frame >= opt.frames) break;
   }
 
-  if (opt.selftest) {
+  if (!opt.selftest) return 0;
+  bool ok = renderer->drawCallsLastFrame() > 0;
+  std::printf("selftest: draw calls %u -> %s\n", renderer->drawCallsLastFrame(), ok ? "OK" : "NG");
+
+  if (opt.demo) {
     // After 1 s of W+D at 5 m/s the player must be 5 m away, exactly between
     // "up on screen" and "right on screen" (a true diagonal, not faster than straight).
-    const glm::vec3 pos = reg.get<scene::Transform>(world.player).position;
-    const glm::vec3 expectedDir =
-        glm::normalize(scene::groundForward(startYaw) + scene::groundRight(startYaw));
-    const float expectedDist = reg.get<scene::PlayerControl>(world.player).speed *
-                               kDemoMoveFrames * kFixedDt;
-    const glm::vec3 expected = expectedDir * expectedDist;
+    auto& reg = editor.registry();
+    const ecs::Entity player = scene::findPlayer(reg);
+    const glm::vec3 pos = reg.get<scene::Transform>(player).position;
+    const glm::vec3 dir = glm::normalize(scene::groundForward(startYaw) + scene::groundRight(startYaw));
+    const glm::vec3 expected = dir * (editor.settings().playerSpeed * kDemoMoveFrames * kFixedDt);
     const bool posOk = glm::length(pos - expected) < 0.05f;
-    const bool facingOk = !reg.get<scene::Billboard>(world.player).flipX;
-    const bool drewOk = renderer->drawCallsLastFrame() > 0;
-    std::printf("selftest: player at (%.3f, %.3f), expected (%.3f, %.3f) -> %s\n", pos.x, pos.z,
-                expected.x, expected.z, posOk ? "OK" : "NG");
-    std::printf("selftest: facing right -> %s, draw calls %u -> %s\n", facingOk ? "OK" : "NG",
-                renderer->drawCallsLastFrame(), drewOk ? "OK" : "NG");
-    if (!(posOk && facingOk && drewOk)) return 1;
+    const bool facingOk = !reg.get<scene::Billboard>(player).flipX;
+    std::printf("selftest: player at (%.3f, %.3f), expected (%.3f, %.3f) -> %s\n", pos.x, pos.z, expected.x,
+                expected.z, posOk ? "OK" : "NG");
+    std::printf("selftest: facing right -> %s\n", facingOk ? "OK" : "NG");
+    ok = ok && posOk && facingOk;
   }
-  return 0;
+
+  if (opt.editDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("click places a cube where the mouse points", editDemo.placedOk);
+    report("click on the cube selects it", editDemo.pickedOk);
+    report("Ctrl+Z removes it", editDemo.undoOk);
+    report("Ctrl+Y brings it back", editDemo.redoOk);
+    report("dragging moves it", editDemo.dragOk);
+    if (!opt.save.empty()) {
+      const auto before = editor.objects();
+      const bool saved = editor.saveScene(fs::absolute(opt.save));
+      editor.newScene();
+      const bool loaded = editor.openScene(fs::absolute(opt.save));
+      report("save and load gives the same scene", saved && loaded && editor.objects() == before);
+    }
+  }
+  return ok ? 0 : 1;
 }

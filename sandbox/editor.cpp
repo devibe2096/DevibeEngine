@@ -1,0 +1,715 @@
+#include "editor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include <glm/gtc/type_ptr.hpp>
+#include <imgui.h>
+
+#include "devibe/platform/window.h"
+#include "devibe/render/renderer.h"
+#include "devibe/scene/components.h"
+#include "devibe/scene/picking.h"
+#include "devibe/scene/systems.h"
+#include "devibe/ui/imgui_layer.h"
+
+namespace devibe::app {
+namespace {
+
+namespace fs = std::filesystem;
+using platform::Key;
+using platform::MouseButton;
+using scene::PrefabKind;
+
+const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
+
+std::string toUtf8(const fs::path& p) {
+  const std::u8string s = p.u8string();
+  return std::string(s.begin(), s.end());
+}
+fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+std::vector<PrefabKind> paletteKinds() {
+  std::vector<PrefabKind> out;
+  for (const scene::PrefabInfo& p : scene::allPrefabs())
+    if (p.inPalette) out.push_back(p.kind);
+  return out;
+}
+
+const char* label(bool ja, PrefabKind k) {
+  const scene::PrefabInfo& p = scene::prefabInfo(k);
+  return ja ? p.labelJa : p.labelEn;
+}
+
+float wrapDegrees(float d) {
+  while (d > 180.0f) d -= 360.0f;
+  while (d < -180.0f) d += 360.0f;
+  return d;
+}
+
+// A highlighted (selected-looking) button.
+bool toggleButton(const char* text, bool active, ImVec2 size = ImVec2{0, 0}) {
+  if (active) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.95f, 0.65f, 0.20f, 1.0f});
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{1.0f, 0.72f, 0.28f, 1.0f});
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.10f, 0.08f, 0.05f, 1.0f});
+  }
+  const bool pressed = ImGui::Button(text, size);
+  if (active) ImGui::PopStyleColor(3);
+  return pressed;
+}
+
+}  // namespace
+
+Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
+               fs::path projectRoot)
+    : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(projectRoot)) {
+  sceneDir_ = root_ / "scenes";
+  assets_ = scene::createSceneAssets(renderer_);
+  scene::createGround(reg_, assets_);
+  code_.setRoot(root_);
+}
+
+// ---------------------------------------------------------------- scenes
+
+void Editor::newScene() {
+  using scene::makeDefaultObject;
+  std::vector<scene::ObjectData> objs;
+  objs.push_back(makeDefaultObject(PrefabKind::Player));
+
+  // trees around the edge (same layout every time)
+  std::uint32_t seed = 12345;
+  auto rnd = [&seed]() {
+    seed = seed * 1664525u + 1013904223u;
+    return static_cast<float>(seed >> 8) / static_cast<float>(1u << 24);
+  };
+  for (int placed = 0; placed < 24;) {
+    const glm::vec3 p{(rnd() * 2.0f - 1.0f) * 18.0f, 0.0f, (rnd() * 2.0f - 1.0f) * 18.0f};
+    if (std::max(std::abs(p.x), std::abs(p.z)) < 9.0f) continue;
+    auto t = makeDefaultObject(PrefabKind::Tree, p);
+    t.scale = glm::vec3{0.8f + rnd() * 0.6f};
+    objs.push_back(t);
+    ++placed;
+  }
+  // a small prototype playground
+  auto add = [&](PrefabKind k, glm::vec3 pos, glm::vec3 scale, float yaw = 0.0f) {
+    auto o = makeDefaultObject(k, pos);
+    o.scale = scale;
+    o.yawDeg = yaw;
+    objs.push_back(o);
+  };
+  add(PrefabKind::Plate, {4.0f, 0.0f, -2.5f}, {3.0f, 0.3f, 3.0f});
+  add(PrefabKind::Ramp, {4.0f, 0.0f, 0.0f}, {2.0f, 0.3f, 2.0f});
+  add(PrefabKind::Sphere, {4.5f, 0.3f, -3.0f}, {0.8f, 0.8f, 0.8f});
+  add(PrefabKind::Cube, {-4.0f, 0.0f, -3.0f}, {1, 1, 1});
+  add(PrefabKind::Cube, {-4.0f, 1.0f, -3.0f}, {1, 1, 1});
+  add(PrefabKind::Cube, {-3.0f, 0.0f, -3.0f}, {1, 1, 1});
+  add(PrefabKind::Cylinder, {-5.0f, 0.0f, 1.5f}, {1.0f, 2.0f, 1.0f});
+  add(PrefabKind::Cone, {-2.5f, 0.0f, 3.5f}, {1, 1, 1});
+  add(PrefabKind::Character, {2.0f, 0.0f, 3.0f}, {1, 1, 1});
+
+  scene::loadObjects(reg_, assets_, objs);
+  settings_ = scene::SceneSettings{};
+  cameraFromSettings();
+  camera_.target = glm::vec3{0.0f};
+  history_.reset(scene::collectObjects(reg_));
+  selected_ = ecs::kNullEntity;
+  currentFile_.clear();
+  dirty_ = false;
+}
+
+bool Editor::openScene(const fs::path& path) {
+  scene::SceneData data;
+  std::string error;
+  int skipped = 0;
+  if (!scene::loadSceneFile(toUtf8(path), data, &error, &skipped)) {
+    setStatus("読み込めませんでした: " + error);
+    return false;
+  }
+  if (mode_ == Mode::Play) setMode(Mode::Edit);
+  scene::loadObjects(reg_, assets_, data.objects);
+  settings_ = data.settings;
+  cameraFromSettings();
+  const ecs::Entity player = scene::findPlayer(reg_);
+  camera_.target = reg_.get<scene::Transform>(player).position;
+  history_.reset(scene::collectObjects(reg_));
+  selected_ = ecs::kNullEntity;
+  currentFile_ = path;
+  dirty_ = false;
+  setStatus("読み込みました: " + toUtf8(path.filename()) +
+            (skipped ? "（知らない種類 " + std::to_string(skipped) + " 個は飛ばしました）" : ""));
+  return true;
+}
+
+bool Editor::saveScene(const fs::path& path) {
+  if (mode_ == Mode::Play) setMode(Mode::Edit);  // save the edited layout, not where play left things
+  settingsFromCamera();
+  scene::SceneData data;
+  data.settings = settings_;
+  data.objects = scene::collectObjects(reg_);
+  std::string error;
+  if (!scene::saveSceneFile(toUtf8(path), data, &error)) {
+    setStatus("保存できませんでした: " + error);
+    return false;
+  }
+  currentFile_ = path;
+  dirty_ = false;
+  setStatus("保存しました: " + toUtf8(path.filename()));
+  return true;
+}
+
+void Editor::settingsFromCamera() {
+  settings_.cameraYawDeg = camera_.yawDeg;
+  settings_.cameraPitchDeg = camera_.pitchDeg;
+  settings_.cameraDistance = camera_.distance;
+  settings_.cameraFovDeg = camera_.fovDeg;
+  settings_.cameraOrthographic = camera_.orthographic;
+  settings_.cameraOrthoHeight = camera_.orthoHeight;
+}
+
+void Editor::cameraFromSettings() {
+  camera_.yawDeg = settings_.cameraYawDeg;
+  camera_.pitchDeg = settings_.cameraPitchDeg;
+  camera_.distance = settings_.cameraDistance;
+  camera_.fovDeg = settings_.cameraFovDeg;
+  camera_.orthographic = settings_.cameraOrthographic;
+  camera_.orthoHeight = settings_.cameraOrthoHeight;
+}
+
+void Editor::setStatus(const std::string& text) {
+  status_ = text;
+  statusTime_ = 5.0f;
+  std::printf("[Editor] %s\n", text.c_str());
+}
+
+// ---------------------------------------------------------------- editing helpers
+
+void Editor::commitEdit() {
+  history_.commit(scene::collectObjects(reg_));
+  dirty_ = true;
+}
+
+void Editor::applyUndoState(const std::vector<scene::ObjectData>& state) {
+  // keep the same object selected (by its place in the list)
+  int index = -1;
+  const auto before = scene::objectEntities(reg_);
+  for (std::size_t i = 0; i < before.size(); ++i)
+    if (before[i] == selected_) index = static_cast<int>(i);
+  scene::loadObjects(reg_, assets_, state);
+  const auto after = scene::objectEntities(reg_);
+  selected_ = (index >= 0 && index < static_cast<int>(after.size())) ? after[static_cast<std::size_t>(index)]
+                                                                      : ecs::kNullEntity;
+  dirty_ = true;
+}
+
+void Editor::deleteSelected() {
+  if (!reg_.valid(selected_)) return;
+  if (reg_.get<scene::SceneObject>(selected_).kind == PrefabKind::Player) {
+    setStatus("プレイヤーは消せません（1人必要です）");
+    return;
+  }
+  reg_.destroy(selected_);
+  selected_ = ecs::kNullEntity;
+  commitEdit();
+}
+
+void Editor::duplicateSelected() {
+  if (!reg_.valid(selected_)) return;
+  scene::ObjectData d = scene::objectDataOf(reg_, selected_);
+  if (d.kind == PrefabKind::Player) d.kind = PrefabKind::Character;
+  const glm::vec3 right = scene::groundRight(camera_.yawDeg);
+  const float step = std::max(1.0f, settings_.gridSize * 2.0f);
+  d.position += glm::vec3{std::round(right.x) * step, 0.0f, std::round(right.z) * step};
+  if (std::round(right.x) == 0.0f && std::round(right.z) == 0.0f) d.position.x += step;
+  selected_ = scene::spawnObject(reg_, assets_, d);
+  commitEdit();
+}
+
+void Editor::rotateSelected(float degrees) {
+  if (!reg_.valid(selected_)) return;
+  auto& so = reg_.get<scene::SceneObject>(selected_);
+  so.yawDeg = wrapDegrees(so.yawDeg + degrees);
+  commitEdit();
+}
+
+void Editor::setMode(Mode mode) {
+  if (mode == mode_) return;
+  if (mode == Mode::Play) {
+    playSnapshot_ = scene::collectObjects(reg_);
+    ghost_.reset();
+    dragging_ = false;
+  } else {
+    // back to editing: everything returns to where it was placed
+    const bool wasDirty = dirty_;
+    applyUndoState(playSnapshot_);
+    dirty_ = wasDirty;
+    const ecs::Entity player = scene::findPlayer(reg_);
+    camera_.target = reg_.get<scene::Transform>(player).position;
+  }
+  mode_ = mode;
+}
+
+void Editor::showCodeViewer(bool show, int tab) {
+  showCode_ = show;
+  if (show) {
+    code_.refresh();
+    code_.showTab(tab);
+  }
+}
+
+std::optional<glm::vec3> Editor::groundPointUnderPixel(glm::vec2 pixel) const {
+  const platform::Input& in = window_.input();
+  const glm::vec2 size{in.windowWidth(), in.windowHeight()};
+  const float aspect = size.y > 0.0f ? size.x / size.y : 1.0f;
+  const scene::Ray ray = scene::rayFromScreen(camera_, aspect, scene::pixelToNdc(pixel, size));
+  return scene::intersectGround(ray, 0.0f);
+}
+
+// ---------------------------------------------------------------- update
+
+void Editor::update(float dt) {
+  time_ += dt;
+  if (statusTime_ > 0.0f) statusTime_ -= dt;
+  platform::Input& in = window_.input();
+  const ImGuiIO& io = ImGui::GetIO();
+  const bool typing = io.WantTextInput;
+  const bool ctrl = in.down(Key::LeftCtrl);
+
+  if (!typing) {
+    if (in.pressed(Key::Tab)) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
+    if (in.pressed(Key::F1)) showPanels_ = !showPanels_;
+    if (in.pressed(Key::F2)) showCodeViewer(!showCode_);
+    if (ctrl && in.pressed(Key::S)) {
+      if (currentFile_.empty()) saveAsPopup_ = true;
+      else saveScene(currentFile_);
+    }
+  }
+
+  // the player's speed comes from the scene settings
+  const ecs::Entity player = scene::findPlayer(reg_);
+  if (auto* pc = reg_.tryGet<scene::PlayerControl>(player)) {
+    pc->speed = settings_.playerSpeed;
+    pc->runMultiplier = settings_.playerRunMultiplier;
+  }
+
+  if (mode_ == Mode::Play) updatePlay(dt);
+  else updateEdit(dt);
+
+  scene::syncSceneObjects(reg_, mode_ == Mode::Edit ? selected_ : ecs::kNullEntity, time_);
+}
+
+void Editor::updateCameraControls(float dt, bool allowKeys, bool allowMouse) {
+  platform::Input& in = window_.input();
+  if (allowKeys) {
+    if (in.down(Key::Q)) camera_.yawDeg -= 90.0f * dt;
+    if (in.down(Key::E)) camera_.yawDeg += 90.0f * dt;
+    camera_.yawDeg = wrapDegrees(camera_.yawDeg);
+  }
+  if (allowMouse && in.scrollY() != 0.0f) {
+    const float zoom = std::pow(0.9f, in.scrollY());
+    camera_.distance = std::clamp(camera_.distance * zoom, 4.0f, 60.0f);
+    camera_.orthoHeight = std::clamp(camera_.orthoHeight * zoom, 4.0f, 60.0f);
+  }
+}
+
+void Editor::updatePlay(float dt) {
+  platform::Input& in = window_.input();
+  const ImGuiIO& io = ImGui::GetIO();
+  const bool keys = !io.WantTextInput;
+  if (keys && in.pressed(Key::Escape)) {
+    setMode(Mode::Edit);
+    return;
+  }
+  updateCameraControls(dt, keys, !io.WantCaptureMouse);
+
+  scene::MoveInput move;
+  if (keys) {
+    move.axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up), in.down(Key::S) || in.down(Key::Down),
+                                        in.down(Key::A) || in.down(Key::Left), in.down(Key::D) || in.down(Key::Right));
+    move.run = in.down(Key::LeftShift);
+  }
+  scene::playerControlSystem(reg_, move, camera_.yawDeg);
+  scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
+  scene::billboardAnimationSystem(reg_, camera_.yawDeg, dt);
+  const ecs::Entity player = scene::findPlayer(reg_);
+  camera_.target = scene::smoothFollow(camera_.target, reg_.get<scene::Transform>(player).position,
+                                       settings_.followSharpness, dt);
+}
+
+void Editor::updateEdit(float dt) {
+  platform::Input& in = window_.input();
+  const ImGuiIO& io = ImGui::GetIO();
+  const bool keys = !io.WantTextInput;
+  const bool mouseFree = !io.WantCaptureMouse;
+  const bool ctrl = in.down(Key::LeftCtrl);
+  const bool shift = in.down(Key::LeftShift);
+
+  // camera: WASD / arrows move the view, Q/E turn, wheel zooms, right-drag grabs the ground
+  updateCameraControls(dt, keys, mouseFree);
+  if (keys && !ctrl) {
+    const glm::vec2 axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up), in.down(Key::S) || in.down(Key::Down),
+                                                   in.down(Key::A) || in.down(Key::Left), in.down(Key::D) || in.down(Key::Right));
+    camera_.target += scene::moveDirectionFromInput(axis, camera_.yawDeg) * camera_.distance * 0.9f * dt;
+  }
+  const glm::vec2 mouse{in.mouseX(), in.mouseY()};
+  if (mouseFree && in.mousePressed(MouseButton::Right)) {
+    if (auto hit = groundPointUnderPixel(mouse)) {
+      panning_ = true;
+      panAnchor_ = *hit;
+    }
+  }
+  if (!in.mouseDown(MouseButton::Right)) panning_ = false;
+  if (panning_) {
+    if (auto hit = groundPointUnderPixel(mouse)) camera_.target += panAnchor_ - *hit;
+  }
+  camera_.target.x = std::clamp(camera_.target.x, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
+  camera_.target.z = std::clamp(camera_.target.z, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
+
+  // shortcuts
+  if (keys) {
+    const auto palette = paletteKinds();
+    const Key numberKeys[] = {Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5,
+                              Key::Num6, Key::Num7, Key::Num8, Key::Num9};
+    for (std::size_t i = 0; i < palette.size() && i < 9; ++i)
+      if (in.pressed(numberKeys[i])) setPlaceKind(palette[i]);
+    if (in.pressed(Key::Escape)) {
+      if (tool_ == Tool::Place) tool_ = Tool::Select;
+      else selected_ = ecs::kNullEntity;
+    }
+    if (ctrl && in.pressed(Key::Z)) {
+      if (shift) { if (history_.canRedo()) applyUndoState(history_.redo()); }
+      else if (history_.canUndo()) applyUndoState(history_.undo());
+    }
+    if (ctrl && in.pressed(Key::Y) && history_.canRedo()) applyUndoState(history_.redo());
+    if (ctrl && in.pressed(Key::D)) duplicateSelected();
+    if (in.pressed(Key::Delete)) deleteSelected();
+    if (in.pressed(Key::R) && !ctrl) {
+      if (tool_ == Tool::Place) placeYawDeg_ = wrapDegrees(placeYawDeg_ + (shift ? -45.0f : 45.0f));
+      else rotateSelected(shift ? -45.0f : 45.0f);
+    }
+    if (in.pressed(Key::F) && reg_.valid(selected_)) camera_.target = reg_.get<scene::Transform>(selected_).position;
+  }
+  if (!reg_.valid(selected_)) selected_ = ecs::kNullEntity;
+
+  const glm::vec2 size{in.windowWidth(), in.windowHeight()};
+  const float aspect = size.y > 0.0f ? size.x / size.y : 1.0f;
+  const scene::Ray ray = scene::rayFromScreen(camera_, aspect, scene::pixelToNdc(mouse, size));
+  const float grid = settings_.gridSnap ? settings_.gridSize : 0.0f;
+
+  if (tool_ == Tool::Place) {
+    ghost_.reset();
+    if (mouseFree) {
+      if (auto hit = scene::intersectGround(ray, 0.0f)) {
+        glm::vec3 p{scene::snapToGrid(hit->x, grid), 0.0f, scene::snapToGrid(hit->z, grid)};
+        p.x = std::clamp(p.x, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
+        p.z = std::clamp(p.z, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
+        p.y = scene::surfaceHeightAt(reg_, {p.x, p.z});  // stack on top of blocks
+        scene::ObjectData g = scene::makeDefaultObject(placeKind_, p);
+        g.yawDeg = placeYawDeg_;
+        ghost_ = g;
+        if (in.mousePressed(MouseButton::Left)) {
+          selected_ = scene::spawnObject(reg_, assets_, g);
+          commitEdit();
+        }
+      }
+    }
+    return;
+  }
+  ghost_.reset();
+
+  // select tool: click to pick, drag to move along the ground
+  if (mouseFree && in.mousePressed(MouseButton::Left)) {
+    const auto pick = scene::pickObject(reg_, ray, camera_.yawDeg);
+    selected_ = pick ? pick->entity : ecs::kNullEntity;
+    if (pick) {
+      const glm::vec3 pos = reg_.get<scene::Transform>(selected_).position;
+      dragPlaneY_ = pos.y;
+      if (auto hit = scene::intersectGround(ray, dragPlaneY_)) {
+        dragging_ = true;
+        dragMoved_ = false;
+        dragOffset_ = glm::vec2{pos.x, pos.z} - glm::vec2{hit->x, hit->z};
+      }
+    }
+  }
+  if (dragging_ && in.mouseDown(MouseButton::Left) && reg_.valid(selected_)) {
+    if (auto hit = scene::intersectGround(ray, dragPlaneY_)) {
+      glm::vec2 xz = glm::vec2{hit->x, hit->z} + dragOffset_;
+      xz = {scene::snapToGrid(xz.x, grid), scene::snapToGrid(xz.y, grid)};
+      xz = glm::clamp(xz, glm::vec2{-scene::kWorldHalfExtent}, glm::vec2{scene::kWorldHalfExtent});
+      glm::vec3& pos = reg_.get<scene::Transform>(selected_).position;
+      if (xz != glm::vec2{pos.x, pos.z}) {
+        pos = {xz.x, scene::surfaceHeightAt(reg_, xz, selected_), xz.y};
+        dragMoved_ = true;
+      }
+    }
+  }
+  if (dragging_ && !in.mouseDown(MouseButton::Left)) {
+    if (dragMoved_) commitEdit();
+    dragging_ = false;
+  }
+}
+
+// ---------------------------------------------------------------- render
+
+void Editor::render() {
+  const int fbw = window_.framebufferWidth();
+  const int fbh = window_.framebufferHeight();
+  if (fbw <= 0 || fbh <= 0) return;
+  const float aspect = static_cast<float>(fbw) / static_cast<float>(fbh);
+  renderer_.beginFrame(fbw, fbh, glm::vec4{0.66f, 0.80f, 0.92f, 1.0f});
+  renderer_.setViewProjection(camera_.projection(aspect) * camera_.view());
+  const ecs::Entity highlight = mode_ == Mode::Edit ? selected_ : ecs::kNullEntity;
+  scene::renderSceneSystem(reg_, renderer_, camera_, assets_.meshes);
+  scene::renderShapesSystem(reg_, renderer_, assets_, highlight, time_);
+  if (mode_ == Mode::Edit) {
+    scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
+    if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
+  }
+  renderer_.endFrame();
+}
+
+// ---------------------------------------------------------------- UI
+
+void Editor::drawUi() {
+  const bool ja = imgui_.hasJapaneseFont();
+  if (showPanels_) {
+    drawToolPanel(ja);
+    if (mode_ == Mode::Edit) drawInspector(ja);
+  }
+  drawStatusBar(ja);
+  drawFilePopups(ja);
+  if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
+}
+
+void Editor::drawToolPanel(bool ja) {
+  ImGui::SetNextWindowPos(ImVec2{10, 10}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSizeConstraints(ImVec2{290, 0}, ImVec2{290, 10000});
+  ImGui::Begin(T(ja, "道具###tools", "Tools###tools"), nullptr,
+               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+
+  const float full = ImGui::GetContentRegionAvail().x;
+  const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  if (toggleButton(T(ja, "編集", "Edit"), mode_ == Mode::Edit, ImVec2{half, 34})) setMode(Mode::Edit);
+  ImGui::SameLine();
+  if (toggleButton(T(ja, "プレイ (Tab)", "Play (Tab)"), mode_ == Mode::Play, ImVec2{half, 34})) setMode(Mode::Play);
+
+  if (mode_ == Mode::Edit) {
+    ImGui::SeparatorText(T(ja, "やること", "Tool"));
+    if (toggleButton(T(ja, "選ぶ・動かす", "Select / move"), tool_ == Tool::Select, ImVec2{half, 28})) tool_ = Tool::Select;
+    ImGui::SameLine();
+    if (toggleButton(T(ja, "置く", "Place"), tool_ == Tool::Place, ImVec2{half, 28})) tool_ = Tool::Place;
+
+    ImGui::SeparatorText(T(ja, "置く物（数字キーでも選べます）", "Objects (number keys)"));
+    const auto palette = paletteKinds();
+    for (std::size_t i = 0; i < palette.size(); ++i) {
+      const PrefabKind k = palette[i];
+      const scene::PrefabInfo& info = scene::prefabInfo(k);
+      if (i % 2 == 1) ImGui::SameLine();
+      ImGui::PushID(static_cast<int>(i));
+      const glm::vec4 c = info.shape == scene::PrefabShape::Billboard ? glm::vec4{0.55f, 0.75f, 0.45f, 1.0f} : info.defaultColor;
+      ImGui::ColorButton("##swatch", ImVec4{c.r, c.g, c.b, 1.0f}, ImGuiColorEditFlags_NoTooltip, ImVec2{14, 28});
+      ImGui::SameLine(0.0f, 4.0f);
+      char text[64];
+      std::snprintf(text, sizeof(text), "%zu  %s", i + 1, label(ja, k));
+      if (toggleButton(text, tool_ == Tool::Place && placeKind_ == k, ImVec2{half - 18, 28})) setPlaceKind(k);
+      ImGui::PopID();
+    }
+    ImGui::Checkbox(T(ja, "マス目に合わせる", "Snap to grid"), &settings_.gridSnap);
+    if (settings_.gridSnap) {
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(-1);
+      ImGui::SliderFloat("##grid", &settings_.gridSize, 0.25f, 2.0f, "%.2f m");
+    }
+    if (tool_ == Tool::Place) ImGui::Text("%s %.0f deg  (R)", T(ja, "置く向き:", "Place yaw:"), placeYawDeg_);
+
+    ImGui::SeparatorText(T(ja, "元に戻す", "History"));
+    ImGui::BeginDisabled(!history_.canUndo());
+    if (ImGui::Button(T(ja, "戻す (Ctrl+Z)", "Undo (Ctrl+Z)"), ImVec2{half, 0})) applyUndoState(history_.undo());
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!history_.canRedo());
+    if (ImGui::Button(T(ja, "やり直す (Ctrl+Y)", "Redo (Ctrl+Y)"), ImVec2{half, 0})) applyUndoState(history_.redo());
+    ImGui::EndDisabled();
+  }
+
+  ImGui::SeparatorText(T(ja, "シーン", "Scene"));
+  const std::string name = currentFile_.empty() ? std::string(T(ja, "（まだ保存していません）", "(not saved yet)"))
+                                                : toUtf8(currentFile_.filename());
+  ImGui::Text("%s%s", name.c_str(), dirty_ ? T(ja, "  ＊未保存の変更あり", "  * unsaved") : "");
+  if (ImGui::Button(T(ja, "新規", "New"))) {
+    if (mode_ == Mode::Play) setMode(Mode::Edit);
+    newScene();
+    setStatus("新しいシーンにしました");
+  }
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "開く", "Open"))) openPopup_ = true;
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "保存 (Ctrl+S)", "Save (Ctrl+S)"))) {
+    if (currentFile_.empty()) saveAsPopup_ = true;
+    else saveScene(currentFile_);
+  }
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "別名で保存", "Save as"))) saveAsPopup_ = true;
+
+  ImGui::SeparatorText(T(ja, "開発者向け", "Developer"));
+  if (ImGui::Button(T(ja, "コードを見る (F2)", "Code (F2)"), ImVec2{full, 0})) showCodeViewer(!showCode_);
+  ImGui::TextDisabled("%.0f FPS / %s / %s %u", ImGui::GetIO().Framerate, renderer_.backendName(),
+                      T(ja, "描画", "draws"), renderer_.drawCallsLastFrame());
+  ImGui::End();
+}
+
+void Editor::drawInspector(bool ja) {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 10}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
+  ImGui::SetNextWindowSizeConstraints(ImVec2{330, 0}, ImVec2{330, 10000});
+  ImGui::Begin(T(ja, "選んだ物###inspector", "Selected###inspector"), nullptr,
+               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+
+  if (!reg_.valid(selected_)) {
+    ImGui::TextWrapped("%s", T(ja, "物をクリックすると、ここで位置・向き・大きさ・色を数字で変えられます。",
+                               "Click an object to edit its numbers here."));
+  } else {
+    auto& so = reg_.get<scene::SceneObject>(selected_);
+    auto& t = reg_.get<scene::Transform>(selected_);
+    ImGui::Text("%s", label(ja, so.kind));
+    ImGui::PushItemWidth(-90);
+    bool done = false;  // an edit finished this frame -> one undo step
+
+    ImGui::DragFloat3(T(ja, "位置 X Y Z", "Position"), glm::value_ptr(t.position), 0.05f, -scene::kWorldHalfExtent,
+                      scene::kWorldHalfExtent, "%.2f");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    if (ImGui::SliderFloat(T(ja, "向き", "Yaw"), &so.yawDeg, -180.0f, 180.0f, "%.0f deg")) so.yawDeg = wrapDegrees(so.yawDeg);
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    if (ImGui::SmallButton("-45")) rotateSelected(-45.0f);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+45")) rotateSelected(45.0f);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(T(ja, "0 に戻す", "Reset"))) {
+      so.yawDeg = 0.0f;
+      done = true;
+    }
+
+    glm::vec3 scale = so.scale;
+    if (ImGui::DragFloat3(T(ja, "大きさ", "Scale"), glm::value_ptr(scale), 0.02f, 0.05f, 40.0f, "%.2f")) {
+      if (uniformScale_) {
+        // the axis that changed decides the ratio for all three
+        int changed = 0;
+        for (int i = 0; i < 3; ++i)
+          if (scale[i] != so.scale[i]) changed = i;
+        const float ratio = so.scale[changed] > 0.0f ? scale[changed] / so.scale[changed] : 1.0f;
+        scale = so.scale * ratio;
+      }
+      so.scale = glm::max(scale, glm::vec3{0.05f});
+    }
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::Checkbox(T(ja, "縦横の比率を保つ", "Keep proportions"), &uniformScale_);
+
+    ImGui::ColorEdit4(T(ja, "色", "Color"), glm::value_ptr(so.color), ImGuiColorEditFlags_AlphaBar);
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::PopItemWidth();
+    if (done) commitEdit();
+
+    ImGui::Spacing();
+    if (ImGui::Button(T(ja, "複製 (Ctrl+D)", "Duplicate (Ctrl+D)"))) duplicateSelected();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(so.kind == PrefabKind::Player);
+    if (ImGui::Button(T(ja, "削除 (Del)", "Delete (Del)"))) deleteSelected();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "見る (F)", "Focus (F)"))) camera_.target = t.position;
+  }
+
+  if (ImGui::CollapsingHeader(T(ja, "カメラと速さの数値", "Camera & speed"))) {
+    ImGui::PushItemWidth(-110);
+    ImGui::SliderFloat(T(ja, "カメラの向き", "Yaw"), &camera_.yawDeg, -180.0f, 180.0f, "%.0f deg");
+    ImGui::SliderFloat(T(ja, "見下ろす角度", "Pitch"), &camera_.pitchDeg, 15.0f, 89.0f, "%.0f deg");
+    ImGui::SliderFloat(T(ja, "カメラの距離", "Distance"), &camera_.distance, 4.0f, 60.0f, "%.1f m");
+    ImGui::Checkbox(T(ja, "平行投影（遠近なし）", "Orthographic"), &camera_.orthographic);
+    if (camera_.orthographic) ImGui::SliderFloat(T(ja, "映す高さ", "Ortho height"), &camera_.orthoHeight, 4.0f, 60.0f, "%.1f m");
+    else ImGui::SliderFloat(T(ja, "画角", "FOV"), &camera_.fovDeg, 15.0f, 90.0f, "%.0f deg");
+    ImGui::SliderFloat(T(ja, "追いかける速さ", "Follow"), &settings_.followSharpness, 1.0f, 30.0f, "%.1f");
+    ImGui::SliderFloat(T(ja, "歩く速さ", "Walk speed"), &settings_.playerSpeed, 1.0f, 15.0f, "%.1f m/s");
+    ImGui::SliderFloat(T(ja, "走る倍率", "Run x"), &settings_.playerRunMultiplier, 1.0f, 3.0f, "%.1f");
+    ImGui::PopItemWidth();
+    ImGui::TextDisabled("%s", T(ja, "これらの数値もシーンと一緒に保存されます。", "Saved with the scene."));
+  }
+  ImGui::End();
+}
+
+void Editor::drawStatusBar(bool ja) {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  const float h = ImGui::GetFrameHeight() + 8.0f;
+  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - h});
+  ImGui::SetNextWindowSize(ImVec2{vp->WorkSize.x, h});
+  ImGui::SetNextWindowBgAlpha(0.75f);
+  ImGui::Begin("##status", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
+  const char* hint = "";
+  if (mode_ == Mode::Play) {
+    hint = T(ja, "プレイ中: WASD 移動（斜めも）/ Shift 走る / Q,E カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
+             "Play: WASD move / Shift run / Q,E camera / Esc or Tab back to edit");
+  } else if (tool_ == Tool::Place) {
+    hint = T(ja, "置く: 左クリックで置く（積み重ねOK）/ R 向き / Esc 選ぶ道具へ / 右ドラッグ・WASD で視点移動 / ホイール ズーム",
+             "Place: left click / R rotate / Esc stop / right-drag or WASD pan / wheel zoom");
+  } else {
+    hint = T(ja, "選ぶ: クリックで選ぶ・ドラッグで動かす / R 回す / Del 消す / Ctrl+D 複製 / 右ドラッグ・WASD 視点 / F1 パネル / F2 コード",
+             "Select: click, drag to move / R rotate / Del delete / Ctrl+D duplicate / right-drag pan");
+  }
+  if (statusTime_ > 0.0f && !status_.empty()) {
+    ImGui::TextColored(ImVec4{1.0f, 0.85f, 0.4f, 1.0f}, "%s", status_.c_str());
+    ImGui::SameLine(0.0f, 30.0f);
+  }
+  ImGui::TextDisabled("%s", hint);
+  ImGui::End();
+}
+
+void Editor::drawFilePopups(bool ja) {
+  if (openPopup_) {
+    sceneFiles_.clear();
+    std::error_code ec;
+    if (fs::exists(sceneDir_, ec)) {
+      for (const auto& e : fs::directory_iterator(sceneDir_, ec))
+        if (e.is_regular_file() && e.path().extension() == ".json") sceneFiles_.push_back(e.path());
+    }
+    std::sort(sceneFiles_.begin(), sceneFiles_.end());
+    ImGui::OpenPopup("open_scene");
+    openPopup_ = false;
+  }
+  if (saveAsPopup_) {
+    ImGui::OpenPopup("save_scene");
+    saveAsPopup_ = false;
+  }
+  if (ImGui::BeginPopupModal("open_scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(T(ja, "開くシーンを選んでください", "Choose a scene"));
+    ImGui::TextDisabled("%s", toUtf8(sceneDir_).c_str());
+    if (sceneFiles_.empty()) ImGui::TextUnformatted(T(ja, "（まだ保存されたシーンはありません）", "(no scenes yet)"));
+    for (const fs::path& p : sceneFiles_) {
+      if (ImGui::Selectable(toUtf8(p.filename()).c_str(), false, 0, ImVec2{360, 0})) {
+        openScene(p);
+        ImGui::CloseCurrentPopup();
+      }
+    }
+    if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+  if (ImGui::BeginPopupModal("save_scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(T(ja, "シーンの名前（英数字がおすすめ）", "Scene name"));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    const bool enter = ImGui::InputText("##name", saveAsName_, sizeof(saveAsName_), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::TextDisabled("→ scenes/%s.scene.json", saveAsName_);
+    if ((ImGui::Button(T(ja, "保存", "Save")) || enter) && saveAsName_[0] != '\0') {
+      std::string n = saveAsName_;
+      for (char& c : n)
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
+      saveScene(sceneDir_ / fromUtf8(n + ".scene.json"));
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+}
+
+}  // namespace devibe::app

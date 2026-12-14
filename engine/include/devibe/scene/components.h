@@ -1,9 +1,12 @@
 #pragma once
 // Plain data components. Systems (systems.h) hold the behaviour.
 
+#include <cstdint>
+
 #include <glm/glm.hpp>
 
 #include "devibe/render/renderer.h"
+#include "devibe/scene/prefabs.h"
 
 namespace devibe::scene {
 
@@ -36,6 +39,15 @@ struct Billboard {
 struct GroundShadow {
   render::TextureHandle texture;
   float radius = 0.5f;
+};
+
+// Something the editor placed (and that gets saved). Position is in Transform.
+struct SceneObject {
+  PrefabKind kind = PrefabKind::Cube;
+  float yawDeg = 0.0f;
+  glm::vec3 scale{1.0f};
+  glm::vec4 color{1.0f};
+  std::uint64_t serial = 0;  // creation order; keeps save order and undo stable
 };
 
 // A mesh placed once in the world (e.g. the ground).
