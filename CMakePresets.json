@@ -7,30 +7,106 @@
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/default",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     },
     {
       "name": "asan",
       "displayName": "Memory bug detection (AddressSanitizer)",
       "inherits": "default",
       "binaryDir": "${sourceDir}/build/asan",
-      "cacheVariables": { "DEVIBE_ENABLE_ASAN": "ON" }
+      "cacheVariables": {
+        "DEVIBE_ENABLE_ASAN": "ON"
+      }
     },
     {
       "name": "unix",
-      "displayName": "Linux / macOS (Ninja)",
+      "displayName": "macOS / Linux (Ninja)",
       "generator": "Ninja Multi-Config",
       "binaryDir": "${sourceDir}/build/unix",
-      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+      "condition": {
+        "type": "notEquals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "unix-asan",
+      "displayName": "macOS / Linux, memory bug detection",
+      "inherits": "unix",
+      "binaryDir": "${sourceDir}/build/unix-asan",
+      "cacheVariables": {
+        "DEVIBE_ENABLE_ASAN": "ON"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "debug", "configurePreset": "default", "configuration": "Debug" },
-    { "name": "release", "configurePreset": "default", "configuration": "Release" },
-    { "name": "asan", "configurePreset": "asan", "configuration": "Debug" }
+    {
+      "name": "debug",
+      "configurePreset": "default",
+      "configuration": "Debug"
+    },
+    {
+      "name": "release",
+      "configurePreset": "default",
+      "configuration": "Release"
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "unix-debug",
+      "configurePreset": "unix",
+      "configuration": "Debug"
+    },
+    {
+      "name": "unix-release",
+      "configurePreset": "unix",
+      "configuration": "Release"
+    },
+    {
+      "name": "unix-asan",
+      "configurePreset": "unix-asan",
+      "configuration": "Debug"
+    }
   ],
   "testPresets": [
-    { "name": "debug", "configurePreset": "default", "configuration": "Debug", "output": { "outputOnFailure": true } },
-    { "name": "asan", "configurePreset": "asan", "configuration": "Debug", "output": { "outputOnFailure": true } }
+    {
+      "name": "debug",
+      "configurePreset": "default",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "unix",
+      "configurePreset": "unix",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "unix-asan",
+      "configurePreset": "unix-asan",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }

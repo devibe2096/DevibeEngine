@@ -144,8 +144,12 @@ int Window::framebufferHeight() const {
 double Window::timeSeconds() const { return glfwGetTime(); }
 
 void Window::setIcon(int width, int height, const unsigned char* rgba) {
+#if defined(__APPLE__)
+  (void)width, (void)height, (void)rgba;  // macOS windows have no icon; the app bundle's icon is used
+#else
   GLFWimage image{width, height, const_cast<unsigned char*>(rgba)};
   glfwSetWindowIcon(impl_->handle, 1, &image);
+#endif
 }
 void Window::setDecorated(bool decorated) {
   glfwSetWindowAttrib(impl_->handle, GLFW_DECORATED, decorated ? GLFW_TRUE : GLFW_FALSE);

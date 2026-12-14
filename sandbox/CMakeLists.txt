@@ -30,3 +30,32 @@ if(WIN32)
   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/devibe_icon.rc PROPERTIES OBJECT_DEPENDS ${DEVIBE_ICON_ICO})
   target_sources(DevibeSandbox PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/devibe_icon.rc)
 endif()
+
+if(APPLE)
+  # A macOS app bundle (DevibeSandbox.app), so the Dock shows the icon from branding/icon.png.
+  # The .icns is made with sips + iconutil, which come with macOS.
+  set(DEVIBE_ICONSET ${CMAKE_CURRENT_BINARY_DIR}/devibe.iconset)
+  set(DEVIBE_ICNS ${CMAKE_CURRENT_BINARY_DIR}/devibe.icns)
+  set(DEVIBE_ICON_PNG ${PROJECT_SOURCE_DIR}/branding/icon.png)
+  set(icon_steps)
+  foreach(size 16 32 128 256)
+    math(EXPR double "${size} * 2")
+    list(APPEND icon_steps
+         COMMAND sips -z ${size} ${size} ${DEVIBE_ICON_PNG} --out ${DEVIBE_ICONSET}/icon_${size}x${size}.png
+         COMMAND sips -z ${double} ${double} ${DEVIBE_ICON_PNG} --out ${DEVIBE_ICONSET}/icon_${size}x${size}@2x.png)
+  endforeach()
+  add_custom_command(OUTPUT ${DEVIBE_ICNS}
+                     COMMAND ${CMAKE_COMMAND} -E make_directory ${DEVIBE_ICONSET}
+                     ${icon_steps}
+                     COMMAND iconutil -c icns ${DEVIBE_ICONSET} -o ${DEVIBE_ICNS}
+                     DEPENDS ${DEVIBE_ICON_PNG}
+                     COMMENT "Icon from branding/icon.png"
+                     VERBATIM)
+  target_sources(DevibeSandbox PRIVATE ${DEVIBE_ICNS})
+  set_source_files_properties(${DEVIBE_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(DevibeSandbox PROPERTIES
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_BUNDLE_NAME "Devibe Engine"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.devibe.engine"
+    MACOSX_BUNDLE_ICON_FILE devibe.icns)
+endif()

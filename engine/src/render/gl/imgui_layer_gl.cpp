@@ -22,6 +22,7 @@ constexpr const char* kJapaneseFonts[] = {
     "C:/Windows/Fonts/meiryo.ttc",
     "C:/Windows/Fonts/YuGothM.ttc",
     "C:/Windows/Fonts/msgothic.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
     "/System/Library/Fonts/Hiragino Sans GB.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
@@ -69,7 +70,7 @@ bool ImGuiLayer::init(platform::Window& window, render::Renderer& /*renderer*/) 
   // Code font: a fixed-width Latin font, with a fixed-width Japanese font merged in for comments.
   const std::pair<const char*, const char*> codeFonts[] = {
       {"C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/msgothic.ttc"},
-      {"/System/Library/Fonts/Menlo.ttc", nullptr},
+      {"/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"},
       {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", nullptr},
   };
   for (const auto& [latin, japanese] : codeFonts) {
