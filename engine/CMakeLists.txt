@@ -41,3 +41,15 @@ endif()
 devibe_set_warnings(devibe_runtime)
 
 set_target_properties(devibe_core devibe_runtime PROPERTIES FOLDER "Engine")
+
+# Engine version (MAJOR.MINOR from project(), BUILD = commit count): devibe/version.h
+set(DEVIBE_VERSION_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/devibe_version.h)
+add_custom_target(devibe_version
+  COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${DEVIBE_VERSION_HEADER}
+          -DMAJOR=${PROJECT_VERSION_MAJOR} -DMINOR=${PROJECT_VERSION_MINOR}
+          -P ${PROJECT_SOURCE_DIR}/cmake/DevibeVersion.cmake
+  BYPRODUCTS ${DEVIBE_VERSION_HEADER}
+  COMMENT "Engine version")
+set_target_properties(devibe_version PROPERTIES FOLDER "Tools")
+add_dependencies(devibe_core devibe_version)
+target_include_directories(devibe_core PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)

@@ -6,7 +6,7 @@
 
 | やりたいこと | 方法 |
 |---|---|
-| ゲームを起動 | `run.bat` をダブルクリック |
+| エディターを開く | `run.bat` をダブルクリック（コードが変わったときだけビルド）。2 回目からは「Devibe Engine」ショートカットでも開ける |
 | 自動テスト（メモリ検査つき） | `test.bat` をダブルクリック |
 | 自動で歩かせて画面を保存 | `powershell -File scripts\dev.ps1 screenshot` → `build\screenshot.png` |
 

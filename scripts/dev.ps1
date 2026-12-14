@@ -1,5 +1,5 @@
 ﻿# Devibe Engine 開発用スクリプト
-#   run        : ビルドしてゲームを起動
+#   run        : 起動（コードが変わっていたときだけビルド）。終わると黒い窓は閉じる
 #   test       : ふつうのテスト + メモリ検査(ASan)つきテスト
 #   screenshot : 自動で斜めに歩かせて画面を build\screenshot.png に保存
 param(
@@ -39,11 +39,39 @@ function Build([string]$preset, [string]$buildPreset) {
   Step "ビルド ($buildPreset)" { & $cmake --build --preset $buildPreset -- /m /v:minimal /nologo "/flp:LogFile=$log;Verbosity=minimal;Encoding=UTF-8" }
 }
 
+$exe = Join-Path $root 'build\default\bin\Release\DevibeSandbox.exe'
+
+# True when some engine source is newer than the built program (then it must be built again).
+function Test-NeedsBuild {
+  if (-not (Test-Path $exe)) { return $true }
+  $built = (Get-Item $exe).LastWriteTimeUtc
+  $files = @(Get-Item (Join-Path $root 'CMakeLists.txt'), (Join-Path $root 'CMakePresets.json'))
+  foreach ($d in 'engine', 'sandbox', 'cmake', 'tools', 'branding') {
+    $files += Get-ChildItem (Join-Path $root $d) -Recurse -File -ErrorAction SilentlyContinue
+  }
+  return [bool]($files | Where-Object { $_.LastWriteTimeUtc -gt $built } | Select-Object -First 1)
+}
+
+# "Devibe Engine.lnk" in the top folder: double-click it to open the editor (no black window).
+function New-Shortcut {
+  $shell = New-Object -ComObject WScript.Shell
+  $s = $shell.CreateShortcut((Join-Path $root 'Devibe Engine.lnk'))
+  $s.TargetPath = $exe
+  $s.WorkingDirectory = $root
+  $s.IconLocation = "$exe,0"
+  $s.Description = 'Devibe Engine editor'
+  $s.Save()
+}
+
 switch ($Task) {
-  'build' { Build 'default' 'release' }
+  'build' { Build 'default' 'release'; New-Shortcut }
   'run' {
-    Build 'default' 'release'
-    Step '起動' { & "$root\build\default\bin\Release\DevibeSandbox.exe" }
+    if (Test-NeedsBuild) {
+      Write-Host 'コードが変わっているので、ビルドしてから開きます。' -ForegroundColor Yellow
+      Build 'default' 'release'
+    }
+    New-Shortcut
+    Start-Process -FilePath $exe -WorkingDirectory $root  # the editor runs on its own; this window closes
   }
   'screenshot' {
     Build 'default' 'release'

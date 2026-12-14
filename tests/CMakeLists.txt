@@ -47,3 +47,8 @@ if(DEVIBE_ENABLE_ASAN)
   add_test(NAME asan_catches_memory_bug COMMAND asan_canary)
   set_tests_properties(asan_catches_memory_bug PROPERTIES WILL_FAIL TRUE LABELS "asan" TIMEOUT 60)
 endif()
+
+# The splash screen draws (picture, progress bar, text, version) without errors.
+add_test(NAME sandbox_splash
+         COMMAND DevibeSandbox --splash-shot ${CMAKE_BINARY_DIR}/splash_test.png)
+set_tests_properties(sandbox_splash PROPERTIES LABELS "gpu" TIMEOUT 60)

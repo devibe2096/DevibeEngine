@@ -16,6 +16,7 @@
 #include "devibe/ui/imgui_layer.h"
 #include "os_open.h"
 #include "view_axes.h"
+#include "devibe/version.h"
 
 namespace devibe::app {
 namespace {
@@ -828,6 +829,12 @@ void Editor::drawToolPanel(bool ja) {
   ImGui::SeparatorText(T(ja, "開発者向け", "Developer"));
   if (ImGui::Button(T(ja, "コードを見る (F2)", "Code (F2)"), ImVec2{full, 0})) showCodeViewer(!showCode_);
   if (ImGui::Button(T(ja, "操作の割り当て（キー・コントローラー）", "Input map"), ImVec2{full, 0})) showInput_ = !showInput_;
+  if (ImGui::Button(T(ja, "ログを見る（logs/devibe.log）", "Log"), ImVec2{full, 0})) {
+    std::fflush(stdout);
+    showCodeViewer(true, 0);
+    code_.openFile(root_ / "logs" / "devibe.log");
+  }
+  ImGui::TextDisabled("version %s", DEVIBE_VERSION);
   ImGui::TextDisabled("%.0f FPS / %s / %s %u", ImGui::GetIO().Framerate, renderer_.backendName(),
                       T(ja, "描画", "draws"), renderer_.drawCallsLastFrame());
   ImGui::End();

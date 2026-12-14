@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 
 #include <GLFW/glfw3.h>
@@ -61,11 +62,17 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);  // required on macOS
   glfwWindowHint(GLFW_VISIBLE, desc.visible ? GLFW_TRUE : GLFW_FALSE);
   glfwWindowHint(GLFW_SAMPLES, 4);
+  glfwWindowHint(GLFW_DECORATED, desc.decorated ? GLFW_TRUE : GLFW_FALSE);
 
   GLFWwindow* handle = glfwCreateWindow(desc.width, desc.height, desc.title, nullptr, nullptr);
   if (!handle) {
     if (--g_glfwUsers == 0) glfwTerminate();
     return nullptr;
+  }
+  if (desc.centered) {
+    if (const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor())) {
+      glfwSetWindowPos(handle, (mode->width - desc.width) / 2, (mode->height - desc.height) / 2);
+    }
   }
   glfwMakeContextCurrent(handle);
   glfwSwapInterval(desc.vsync ? 1 : 0);
@@ -135,6 +142,25 @@ int Window::framebufferHeight() const {
 }
 
 double Window::timeSeconds() const { return glfwGetTime(); }
+
+void Window::setIcon(int width, int height, const unsigned char* rgba) {
+  GLFWimage image{width, height, const_cast<unsigned char*>(rgba)};
+  glfwSetWindowIcon(impl_->handle, 1, &image);
+}
+void Window::setDecorated(bool decorated) {
+  glfwSetWindowAttrib(impl_->handle, GLFW_DECORATED, decorated ? GLFW_TRUE : GLFW_FALSE);
+}
+void Window::setSize(int width, int height) { glfwSetWindowSize(impl_->handle, width, height); }
+void Window::centerOnScreen() {
+  const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
+  if (!mode) return;
+  int w = 0, h = 0, left = 0, top = 0, right = 0, bottom = 0;
+  glfwGetWindowSize(impl_->handle, &w, &h);
+  glfwGetWindowFrameSize(impl_->handle, &left, &top, &right, &bottom);
+  glfwSetWindowPos(impl_->handle, (mode->width - w) / 2, std::max(top, (mode->height - h - top) / 2 + top));
+}
+void Window::show() { glfwShowWindow(impl_->handle); }
+void Window::focus() { glfwFocusWindow(impl_->handle); }
 
 void* Window::nativeHandle() const { return impl_->handle; }
 

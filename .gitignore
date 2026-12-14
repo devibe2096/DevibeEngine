@@ -5,3 +5,5 @@
 *.user
 imgui.ini
 /exports/
+/logs/
+/Devibe Engine.lnk
