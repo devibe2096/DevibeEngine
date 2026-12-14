@@ -2,7 +2,7 @@
 
 自作のゲームエンジン。C++ / OpenGL / Dear ImGui / CMake。
 
-## 動かし方（Windows）
+## 動かし方（Windows。Mac は [docs/mac.md](docs/mac.md) の run.command）
 
 | やりたいこと | 方法 |
 |---|---|
