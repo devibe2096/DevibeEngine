@@ -37,6 +37,13 @@ class Editor {
   bool openScene(const std::filesystem::path& path);
   bool saveScene(const std::filesystem::path& path);
 
+  // Hand data to other engines (docs/interchange.md). Writes scene.gltf, objects.csv,
+  // parameters.json, parts/*.gltf (and selected.gltf) into dir. Returns files written, -1 on failure.
+  int exportForOtherEngines(const std::filesystem::path& dir);
+  // Reads back a .gltf / .csv (objects, undoable) or parameters .json (numbers).
+  bool importFromFile(const std::filesystem::path& path);
+  std::filesystem::path exportDir() const;
+
   void update(float dt);  // input and simulation
   void render();          // the 3D view
   void drawUi();          // the panels
@@ -73,6 +80,7 @@ class Editor {
   void drawInspector(bool ja);
   void drawStatusBar(bool ja);
   void drawFilePopups(bool ja);
+  void drawInterchange(bool ja, float full);
 
   platform::Window& window_;
   render::Renderer& renderer_;
@@ -109,6 +117,8 @@ class Editor {
   bool openPopup_ = false, saveAsPopup_ = false;
   char saveAsName_[128] = "main";
   std::vector<std::filesystem::path> sceneFiles_;
+  bool importPopup_ = false;
+  std::vector<std::filesystem::path> importFiles_;
 
   // ui
   bool showPanels_ = true;

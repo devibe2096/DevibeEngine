@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://devibe.local/schemas/parameters.schema.json",
+  "title": "Devibe parameters",
+  "description": "Tunable numbers of a scene (camera, player, editor). Units are in the key names: _deg = degrees, _m = meters, _m_per_s = meters per second. Every key is optional; missing keys keep their current value.",
+  "type": "object",
+  "properties": {
+    "format": { "const": "devibe-parameters" },
+    "version": { "const": 1 },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "yaw_deg": { "type": "number", "default": 45, "description": "Turn around the player, degrees" },
+        "pitch_deg": { "type": "number", "default": 50, "minimum": 5, "maximum": 89, "description": "Looking-down angle, degrees" },
+        "distance_m": { "type": "number", "default": 11, "exclusiveMinimum": 0 },
+        "fov_deg": { "type": "number", "default": 40, "exclusiveMinimum": 0, "exclusiveMaximum": 180 },
+        "orthographic": { "type": "boolean", "default": false },
+        "ortho_height_m": { "type": "number", "default": 12, "exclusiveMinimum": 0 },
+        "follow_sharpness": { "type": "number", "default": 8, "minimum": 0, "description": "How quickly the camera catches up with the player" }
+      },
+      "additionalProperties": true
+    },
+    "player": {
+      "type": "object",
+      "properties": {
+        "speed_m_per_s": { "type": "number", "default": 5, "minimum": 0 },
+        "run_multiplier": { "type": "number", "default": 1.8, "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "editor": {
+      "type": "object",
+      "properties": {
+        "grid_snap": { "type": "boolean", "default": true },
+        "grid_size_m": { "type": "number", "default": 0.5, "exclusiveMinimum": 0 }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

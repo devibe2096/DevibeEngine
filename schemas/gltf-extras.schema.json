@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://devibe.local/schemas/gltf-extras.schema.json",
+  "title": "Devibe glTF node extras",
+  "description": "What Devibe Engine writes in node.extras.devibe of an exported .gltf. Godot imports it as the node metadata \"extras\"; Blender as custom properties; Unity glTFast / Unreal can read it from the JSON.",
+  "type": "object",
+  "properties": {
+    "kind": { "type": "string", "enum": ["player", "character", "tree", "cube", "plate", "ramp", "cylinder", "sphere", "cone", "ground"], "description": "Which part this is. The only key needed to read the node back." },
+    "shape": { "type": "string", "enum": ["billboard", "box", "ramp", "cylinder", "sphere", "cone"] },
+    "yaw": { "type": "number", "description": "Turn around the up axis, degrees (also in node.rotation)" },
+    "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Devibe scale. For billboards node.scale = billboardSize * scale." },
+    "color": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 4, "maxItems": 4, "description": "RGBA 0..1 (also the material's baseColorFactor)" },
+    "billboard": { "type": "boolean", "description": "true = a paper picture that always turns to face the camera" },
+    "billboardSize": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "Width and height in meters at scale 1" }
+  },
+  "required": ["kind"]
+}

@@ -7,12 +7,14 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
 
+#include "devibe/interchange/interchange.h"
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
 #include "devibe/scene/systems.h"
 #include "devibe/ui/imgui_layer.h"
+#include "os_open.h"
 
 namespace devibe::app {
 namespace {
@@ -156,6 +158,104 @@ bool Editor::saveScene(const fs::path& path) {
   currentFile_ = path;
   dirty_ = false;
   setStatus("保存しました: " + toUtf8(path.filename()));
+  return true;
+}
+
+fs::path Editor::exportDir() const {
+  std::string name = currentFile_.empty() ? std::string("untitled") : toUtf8(currentFile_.filename());
+  for (const char* ext : {".json", ".scene"}) {
+    const std::string e = ext;
+    if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0) name.resize(name.size() - e.size());
+  }
+  return root_ / "exports" / fromUtf8(name);
+}
+
+int Editor::exportForOtherEngines(const fs::path& dir) {
+  namespace ix = interchange;
+  if (mode_ == Mode::Play) setMode(Mode::Edit);
+  settingsFromCamera();
+  scene::SceneData data;
+  data.settings = settings_;
+  data.objects = scene::collectObjects(reg_);
+  ix::GltfOptions options;
+  options.sceneName = toUtf8(dir.filename());
+  std::string error;
+  int written = 0;
+  auto write = [&](const fs::path& p, const std::string& text) {
+    if (!error.empty()) return;
+    if (ix::writeTextFile(toUtf8(p), text, &error)) ++written;
+  };
+  write(dir / "scene.gltf", ix::sceneToGltf(data, options));
+  write(dir / "objects.csv", ix::objectsToCsv(data.objects));
+  write(dir / "parameters.json", ix::settingsToJson(data.settings));
+  for (const scene::PrefabInfo& info : scene::allPrefabs()) {
+    write(dir / "parts" / (std::string(info.id) + ".gltf"), ix::objectToGltf(scene::makeDefaultObject(info.kind)));
+  }
+  std::error_code ec;
+  if (reg_.valid(selected_) && reg_.has<scene::SceneObject>(selected_)) {
+    scene::SceneData one;
+    one.objects.push_back(scene::objectDataOf(reg_, selected_));
+    ix::GltfOptions o2;
+    o2.includeGround = false;
+    o2.includeSettings = false;
+    o2.sceneName = "Selected";
+    write(dir / "selected.gltf", ix::sceneToGltf(one, o2));
+  } else {
+    fs::remove(dir / "selected.gltf", ec);
+  }
+  if (!error.empty()) {
+    setStatus("書き出せませんでした: " + error);
+    return -1;
+  }
+  setStatus("書き出しました（" + std::to_string(written) + " ファイル）: exports/" + toUtf8(dir.filename()));
+  return written;
+}
+
+bool Editor::importFromFile(const fs::path& path) {
+  namespace ix = interchange;
+  std::string text, error;
+  if (!ix::readTextFile(toUtf8(path), text, &error)) {
+    setStatus(error);
+    return false;
+  }
+  if (mode_ == Mode::Play) setMode(Mode::Edit);
+  const std::string ext = toUtf8(path.extension());
+  int skipped = 0;
+  if (ext == ".json") {
+    if (!ix::settingsFromJson(text, settings_, &error)) {
+      setStatus("読み込めませんでした: " + error);
+      return false;
+    }
+    cameraFromSettings();
+    dirty_ = true;
+    setStatus("数値を読み込みました: " + toUtf8(path.filename()));
+    return true;
+  }
+  std::vector<scene::ObjectData> objects;
+  bool ok = false;
+  if (ext == ".gltf") {
+    scene::SceneData data;
+    data.settings = settings_;
+    ok = ix::sceneFromGltf(text, data, &error, &skipped);
+    if (ok) {
+      objects = std::move(data.objects);
+      settings_ = data.settings;
+      cameraFromSettings();
+    }
+  } else if (ext == ".csv") {
+    ok = ix::objectsFromCsv(text, objects, &error, &skipped);
+  } else {
+    error = ".gltf / .csv / .json だけ読み込めます";
+  }
+  if (!ok) {
+    setStatus("読み込めませんでした: " + error);
+    return false;
+  }
+  scene::loadObjects(reg_, assets_, objects);
+  selected_ = ecs::kNullEntity;
+  commitEdit();  // undoable with Ctrl+Z
+  setStatus("読み込みました: " + toUtf8(path.filename()) + " / " + std::to_string(objects.size()) + " 個" +
+            (skipped ? "（使えない物 " + std::to_string(skipped) + " 個は飛ばしました）" : ""));
   return true;
 }
 
@@ -552,11 +652,38 @@ void Editor::drawToolPanel(bool ja) {
   ImGui::SameLine();
   if (ImGui::Button(T(ja, "別名で保存", "Save as"))) saveAsPopup_ = true;
 
+  drawInterchange(ja, full);
+
   ImGui::SeparatorText(T(ja, "開発者向け", "Developer"));
   if (ImGui::Button(T(ja, "コードを見る (F2)", "Code (F2)"), ImVec2{full, 0})) showCodeViewer(!showCode_);
   ImGui::TextDisabled("%.0f FPS / %s / %s %u", ImGui::GetIO().Framerate, renderer_.backendName(),
                       T(ja, "描画", "draws"), renderer_.drawCallsLastFrame());
   ImGui::End();
+}
+
+void Editor::drawInterchange(bool ja, float full) {
+  ImGui::SeparatorText(T(ja, "他のエンジンへ渡す", "To other engines"));
+  if (ImGui::Button(T(ja, "書き出す（glTF・CSV・数値）", "Export (glTF, CSV, numbers)"), ImVec2{full, 0})) {
+    exportForOtherEngines(exportDir());
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s", T(ja,
+                              "scene.gltf … シーン全体（Godot・Unity・Unreal・Blender で開ける）\n"
+                              "selected.gltf … 選んだ物だけ\n"
+                              "parts/*.gltf … 置ける物を1つずつ\n"
+                              "objects.csv … 置いた物の一覧（Excel・スプレッドシートで開ける）\n"
+                              "parameters.json … カメラや速さの数値",
+                              "scene.gltf, selected.gltf, parts/*.gltf, objects.csv, parameters.json"));
+  }
+  const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  if (ImGui::Button(T(ja, "フォルダを開く", "Open folder"), ImVec2{half, 0})) {
+    std::error_code ec;
+    fs::create_directories(exportDir(), ec);
+    openWithSystem(exportDir());
+  }
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "読み込む", "Import"), ImVec2{half, 0})) importPopup_ = true;
+  ImGui::TextDisabled("exports/%s", toUtf8(exportDir().filename()).c_str());
 }
 
 void Editor::drawInspector(bool ja) {
@@ -676,6 +803,38 @@ void Editor::drawFilePopups(bool ja) {
     std::sort(sceneFiles_.begin(), sceneFiles_.end());
     ImGui::OpenPopup("open_scene");
     openPopup_ = false;
+  }
+  if (importPopup_) {
+    importFiles_.clear();
+    std::error_code ec;
+    const fs::path dir = root_ / "exports";
+    if (fs::exists(dir, ec)) {
+      for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        const auto ext = it->path().extension();
+        if (it->is_regular_file() && (ext == ".gltf" || ext == ".csv" || ext == ".json")) importFiles_.push_back(it->path());
+      }
+    }
+    std::sort(importFiles_.begin(), importFiles_.end());
+    ImGui::OpenPopup("import_file");
+    importPopup_ = false;
+  }
+  if (ImGui::BeginPopupModal("import_file", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(T(ja, "読み込むファイルを選んでください", "Choose a file"));
+    ImGui::TextDisabled("%s", T(ja, ".gltf / .csv は置いた物を入れ替え（Ctrl+Z で戻せる）、.json は数値だけ",
+                                ".gltf / .csv replace objects (undoable), .json numbers only"));
+    ImGui::TextDisabled("%s", toUtf8(root_ / "exports").c_str());
+    if (importFiles_.empty()) ImGui::TextUnformatted(T(ja, "（exports フォルダにファイルがありません）", "(no files)"));
+    ImGui::BeginChild("files", ImVec2{460, std::min(360.0f, 24.0f * (importFiles_.size() + 1))});
+    for (const fs::path& p : importFiles_) {
+      const std::string label = toUtf8(fs::relative(p, root_ / "exports"));
+      if (ImGui::Selectable(label.c_str())) {
+        importFromFile(p);
+        ImGui::CloseCurrentPopup();
+      }
+    }
+    ImGui::EndChild();
+    if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
   }
   if (saveAsPopup_) {
     ImGui::OpenPopup("save_scene");

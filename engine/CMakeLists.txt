@@ -4,6 +4,8 @@ add_library(devibe_core STATIC
   src/core/image_io.cpp
   src/core/build_log.cpp
   src/core/diff.cpp
+  src/interchange/gltf.cpp
+  src/interchange/tables.cpp
   src/scene/camera.cpp
   src/scene/systems.cpp
   src/scene/procedural.cpp

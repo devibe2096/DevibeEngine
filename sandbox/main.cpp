@@ -9,11 +9,14 @@
 //   --demo              play mode, simulated W+D (diagonal walk) for 1 s
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
+//   --export DIR        write glTF / CSV / parameters for other engines into DIR
+//                       (with --selftest: read scene.gltf and objects.csv back and compare)
 //   --code-tab N        open the code viewer on tab N (0 files, 1 changes, 2 errors)
 //   --code-file F       open the code viewer on file F (--code-line N, --code-search TEXT)
 //   --selftest          check the demo result, exit code 1 on failure
 //   --screenshot FILE   save the last frame as PNG
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,7 +54,7 @@ struct Options {
   bool selftest = false;
   int codeTab = -1;
   int codeLine = 0;
-  std::string scene, root, save, screenshot, codeFile, codeSearch;
+  std::string scene, root, save, screenshot, codeFile, codeSearch, exportDir;
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -72,6 +75,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--scene")) o.scene = next();
     else if (!std::strcmp(a, "--root")) o.root = next();
     else if (!std::strcmp(a, "--save")) o.save = next();
+    else if (!std::strcmp(a, "--export")) o.exportDir = next();
     else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
   }
   return o;
@@ -189,6 +193,8 @@ int main(int argc, char** argv) {
     editor.newScene();
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
+  int exported = 0;
+  if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
   if (!opt.codeFile.empty()) {
     editor.showCodeViewer(true, 0);
@@ -272,6 +278,28 @@ int main(int argc, char** argv) {
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
     }
+  }
+  if (!opt.exportDir.empty() && opt.selftest) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    auto same = [](const std::vector<scene::ObjectData>& a, const std::vector<scene::ObjectData>& b) {
+      if (a.size() != b.size()) return false;
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].kind != b[i].kind || glm::distance(a[i].position, b[i].position) > 1e-3f ||
+            glm::distance(a[i].scale, b[i].scale) > 1e-3f || std::abs(a[i].yawDeg - b[i].yawDeg) > 1e-2f ||
+            glm::distance(a[i].color, b[i].color) > 0.01f)
+          return false;
+      }
+      return true;
+    };
+    report("export wrote the files", exported > 0);
+    const auto before = editor.objects();
+    const fs::path dir = fs::absolute(opt.exportDir);
+    report("scene.gltf reads back the same objects", editor.importFromFile(dir / "scene.gltf") && same(editor.objects(), before));
+    report("objects.csv reads back the same objects", editor.importFromFile(dir / "objects.csv") && same(editor.objects(), before));
+    report("parameters.json reads back", editor.importFromFile(dir / "parameters.json"));
   }
   return ok ? 0 : 1;
 }

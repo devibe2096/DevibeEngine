@@ -1,7 +1,7 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene)
+foreach(name ecs movement camera scene interchange)
   add_executable(test_${name} test_${name}.cpp)
-  target_link_libraries(test_${name} PRIVATE devibe_core)
+  target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})
   devibe_setup_executable(test_${name})
   set_target_properties(test_${name} PROPERTIES FOLDER "Tests")
@@ -21,6 +21,12 @@ add_test(NAME sandbox_editor_mouse
          COMMAND DevibeSandbox --hidden --edit-demo --frames 40 --selftest
                  --save "${CMAKE_CURRENT_BINARY_DIR}/editor_test.scene.json")
 set_tests_properties(sandbox_editor_mouse PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Exports the starter scene for other engines (glTF / CSV / parameters) and reads it back.
+add_test(NAME sandbox_export
+         COMMAND DevibeSandbox --hidden --new --frames 5 --selftest
+                 --export "${CMAKE_CURRENT_BINARY_DIR}/export_test")
+set_tests_properties(sandbox_export PROPERTIES LABELS "gpu" TIMEOUT 120)
 
 # Proves AddressSanitizer is really active: this program has a memory bug on purpose,
 # and the test passes only if ASan stops it.
