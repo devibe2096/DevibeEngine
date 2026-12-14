@@ -1,0 +1,132 @@
+{
+  "format": "devibe-input",
+  "version": 1,
+  "actions": [
+    {
+      "name": "move_left",
+      "label": "左へ歩く",
+      "deadzone": 0.25,
+      "bindings": [
+        "A",
+        "Left",
+        "pad:DPadLeft",
+        "axis:LeftX-"
+      ]
+    },
+    {
+      "name": "move_right",
+      "label": "右へ歩く",
+      "deadzone": 0.25,
+      "bindings": [
+        "D",
+        "Right",
+        "pad:DPadRight",
+        "axis:LeftX+"
+      ]
+    },
+    {
+      "name": "move_up",
+      "label": "奥へ歩く",
+      "deadzone": 0.25,
+      "bindings": [
+        "W",
+        "Up",
+        "pad:DPadUp",
+        "axis:LeftY-"
+      ]
+    },
+    {
+      "name": "move_down",
+      "label": "手前へ歩く",
+      "deadzone": 0.25,
+      "bindings": [
+        "S",
+        "Down",
+        "pad:DPadDown",
+        "axis:LeftY+"
+      ]
+    },
+    {
+      "name": "look_left",
+      "label": "カメラを左へ回す",
+      "deadzone": 0.25,
+      "bindings": [
+        "Q",
+        "axis:RightX-"
+      ]
+    },
+    {
+      "name": "look_right",
+      "label": "カメラを右へ回す",
+      "deadzone": 0.25,
+      "bindings": [
+        "E",
+        "axis:RightX+"
+      ]
+    },
+    {
+      "name": "look_up",
+      "label": "カメラを上げる",
+      "deadzone": 0.25,
+      "bindings": [
+        "axis:RightY-"
+      ]
+    },
+    {
+      "name": "look_down",
+      "label": "カメラを下げる",
+      "deadzone": 0.25,
+      "bindings": [
+        "axis:RightY+"
+      ]
+    },
+    {
+      "name": "run",
+      "label": "走る",
+      "deadzone": 0.25,
+      "bindings": [
+        "LeftShift",
+        "pad:West",
+        "axis:RightTrigger+"
+      ]
+    },
+    {
+      "name": "jump",
+      "label": "ジャンプ",
+      "deadzone": 0.25,
+      "bindings": [
+        "Space",
+        "pad:South"
+      ]
+    },
+    {
+      "name": "confirm",
+      "label": "決定",
+      "deadzone": 0.25,
+      "bindings": [
+        "Enter",
+        "Space",
+        "pad:Confirm"
+      ]
+    },
+    {
+      "name": "cancel",
+      "label": "キャンセル",
+      "deadzone": 0.25,
+      "bindings": [
+        "Escape",
+        "Backspace",
+        "pad:Cancel"
+      ]
+    },
+    {
+      "name": "menu",
+      "label": "メニュー",
+      "deadzone": 0.25,
+      "bindings": [
+        "Escape",
+        "pad:Start"
+      ]
+    }
+  ]
+}

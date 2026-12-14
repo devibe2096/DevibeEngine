@@ -1,4 +1,7 @@
 // Input actions: keys and controller buttons -> named actions. No window or controller needed.
+#include <cstdio>
+#include <string>
+
 #include "devibe/input/actions.h"
 #include "test_framework.h"
 
@@ -127,5 +130,23 @@ TEST_CASE(every_key_has_a_name) {
   for (int i = 0; i < static_cast<int>(Key::Count); ++i) {
     Key k;
     CHECK(platform::keyFromName(platform::keyName(static_cast<Key>(i)), k) && static_cast<int>(k) == i);
+  }
+}
+
+TEST_CASE(shipped_input_file_matches_the_defaults) {
+  std::FILE* f = std::fopen(DEVIBE_SOURCE_DIR "/game/input.json", "rb");
+  CHECK(f != nullptr);
+  if (!f) return;
+  std::string text;
+  char buf[4096];
+  for (std::size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+  std::fclose(f);
+  ActionMap fromFile;
+  std::string error;
+  CHECK(actionMapFromJson(text, fromFile, &error));
+  const ActionMap defaults = ActionMap::defaults();
+  CHECK(fromFile.actions().size() == defaults.actions().size());
+  for (std::size_t i = 0; i < defaults.actions().size() && i < fromFile.actions().size(); ++i) {
+    CHECK(fromFile.actions()[i].bindings == defaults.actions()[i].bindings);
   }
 }

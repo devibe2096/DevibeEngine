@@ -7,6 +7,7 @@ foreach(name ecs movement camera scene interchange canvas input)
   set_target_properties(test_${name} PROPERTIES FOLDER "Tests")
   add_test(NAME ${name} COMMAND test_${name})
   set_tests_properties(${name} PROPERTIES LABELS "unit" TIMEOUT 60)
+  target_compile_definitions(test_${name} PRIVATE DEVIBE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endforeach()
 
 # Runs the real app hidden for 90 frames with simulated W+D keys and checks the
