@@ -4,9 +4,11 @@ add_library(devibe_core STATIC
   src/core/image_io.cpp
   src/scene/camera.cpp
   src/scene/systems.cpp
-  src/scene/procedural.cpp)
+  src/scene/procedural.cpp
+  src/scene/prefabs.cpp
+  src/scene/scene_data.cpp)
 target_include_directories(devibe_core PUBLIC include)
-target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb)
+target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb nlohmann_json::nlohmann_json)
 target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS)
 devibe_set_warnings(devibe_core)
 

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 
+#include <glm/glm.hpp>
+
 namespace devibe::scene {
 namespace {
 
@@ -141,20 +143,159 @@ Image makeShadowImage() {
   return c.take();
 }
 
+Image makeRingImage() {
+  Canvas c(64, 64);
+  for (int y = 0; y < 64; ++y) {
+    for (int x = 0; x < 64; ++x) {
+      const float dx = (x + 0.5f - 32.0f) / 32.0f;
+      const float dy = (y + 0.5f - 32.0f) / 32.0f;
+      const float d = std::sqrt(dx * dx + dy * dy);
+      const float a = 1.0f - std::abs(d - 0.86f) / 0.10f;
+      if (a <= 0.0f) continue;
+      c.set(x, y, {255, 255, 255, static_cast<std::uint8_t>(std::min(a * 1.6f, 1.0f) * 230.0f)});
+    }
+  }
+  return c.take();
+}
+
+Image makePrototypeGridImage() {
+  Canvas c(64, 64);
+  c.rect(0, 0, 64, 64, {244, 244, 244});
+  c.rect(31, 0, 33, 64, {228, 228, 228});  // faint half-meter line
+  c.rect(0, 31, 64, 33, {228, 228, 228});
+  c.rect(0, 0, 64, 2, {196, 196, 196});    // meter border
+  c.rect(0, 62, 64, 64, {196, 196, 196});
+  c.rect(0, 0, 2, 64, {196, 196, 196});
+  c.rect(62, 0, 64, 64, {196, 196, 196});
+  return c.take();
+}
+
+namespace {
+
+void addQuad(MeshData& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n) {
+  const auto base = static_cast<std::uint32_t>(m.vertices.size());
+  m.vertices.push_back({a, {0, 1}, n});
+  m.vertices.push_back({b, {1, 1}, n});
+  m.vertices.push_back({c, {1, 0}, n});
+  m.vertices.push_back({d, {0, 0}, n});
+  for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + i);
+}
+
+void addTriangle(MeshData& m, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 n) {
+  const auto base = static_cast<std::uint32_t>(m.vertices.size());
+  m.vertices.push_back({a, {0, 1}, n});
+  m.vertices.push_back({b, {1, 1}, n});
+  m.vertices.push_back({c, {0.5f, 0}, n});
+  for (std::uint32_t i : {0u, 1u, 2u}) m.indices.push_back(base + i);
+}
+
+void addDisk(MeshData& m, float y, int segments, glm::vec3 n) {
+  constexpr float kTau = 6.2831853f;
+  const glm::vec3 center{0.0f, y, 0.0f};
+  for (int i = 0; i < segments; ++i) {
+    const float a0 = kTau * i / segments, a1 = kTau * (i + 1) / segments;
+    addTriangle(m, center, {0.5f * std::cos(a0), y, 0.5f * std::sin(a0)},
+                {0.5f * std::cos(a1), y, 0.5f * std::sin(a1)}, n);
+  }
+}
+
+}  // namespace
+
+MeshData makeCubeMesh() {
+  MeshData m;
+  const float h = 0.5f;
+  addQuad(m, {-h, 0, h}, {h, 0, h}, {h, 1, h}, {-h, 1, h}, {0, 0, 1});      // front
+  addQuad(m, {h, 0, -h}, {-h, 0, -h}, {-h, 1, -h}, {h, 1, -h}, {0, 0, -1});  // back
+  addQuad(m, {h, 0, h}, {h, 0, -h}, {h, 1, -h}, {h, 1, h}, {1, 0, 0});      // right
+  addQuad(m, {-h, 0, -h}, {-h, 0, h}, {-h, 1, h}, {-h, 1, -h}, {-1, 0, 0});  // left
+  addQuad(m, {-h, 1, h}, {h, 1, h}, {h, 1, -h}, {-h, 1, -h}, {0, 1, 0});    // top
+  addQuad(m, {-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}, {0, -1, 0});    // bottom
+  return m;
+}
+
+MeshData makeRampMesh() {
+  MeshData m;
+  const float h = 0.5f;
+  addQuad(m, {-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}, {0, -1, 0});    // bottom
+  addQuad(m, {h, 0, -h}, {-h, 0, -h}, {-h, 1, -h}, {h, 1, -h}, {0, 0, -1});  // tall back
+  addQuad(m, {-h, 0, h}, {h, 0, h}, {h, 1, -h}, {-h, 1, -h},
+          glm::normalize(glm::vec3{0, 1, 1}));                               // slope
+  addTriangle(m, {h, 0, h}, {h, 0, -h}, {h, 1, -h}, {1, 0, 0});
+  addTriangle(m, {-h, 0, -h}, {-h, 0, h}, {-h, 1, -h}, {-1, 0, 0});
+  return m;
+}
+
+MeshData makeCylinderMesh(int segments) {
+  MeshData m;
+  constexpr float kTau = 6.2831853f;
+  for (int i = 0; i < segments; ++i) {
+    const float a0 = kTau * i / segments, a1 = kTau * (i + 1) / segments;
+    const glm::vec3 n0{std::cos(a0), 0, std::sin(a0)}, n1{std::cos(a1), 0, std::sin(a1)};
+    const auto base = static_cast<std::uint32_t>(m.vertices.size());
+    m.vertices.push_back({{0.5f * n0.x, 0, 0.5f * n0.z}, {0, 1}, n0});
+    m.vertices.push_back({{0.5f * n1.x, 0, 0.5f * n1.z}, {1, 1}, n1});
+    m.vertices.push_back({{0.5f * n1.x, 1, 0.5f * n1.z}, {1, 0}, n1});
+    m.vertices.push_back({{0.5f * n0.x, 1, 0.5f * n0.z}, {0, 0}, n0});
+    for (std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) m.indices.push_back(base + k);
+  }
+  addDisk(m, 1.0f, segments, {0, 1, 0});
+  addDisk(m, 0.0f, segments, {0, -1, 0});
+  return m;
+}
+
+MeshData makeConeMesh(int segments) {
+  MeshData m;
+  constexpr float kTau = 6.2831853f;
+  for (int i = 0; i < segments; ++i) {
+    const float a0 = kTau * i / segments, a1 = kTau * (i + 1) / segments;
+    const float am = 0.5f * (a0 + a1);
+    // side normal of a cone with radius 0.5 and height 1
+    const glm::vec3 n = glm::normalize(glm::vec3{std::cos(am), 0.5f, std::sin(am)});
+    addTriangle(m, {0.5f * std::cos(a0), 0, 0.5f * std::sin(a0)},
+                {0.5f * std::cos(a1), 0, 0.5f * std::sin(a1)}, {0, 1, 0}, n);
+  }
+  addDisk(m, 0.0f, segments, {0, -1, 0});
+  return m;
+}
+
+MeshData makeSphereMesh(int stacks, int slices) {
+  MeshData m;
+  constexpr float kPi = 3.14159265f;
+  for (int i = 0; i <= stacks; ++i) {
+    const float v = static_cast<float>(i) / stacks;
+    const float phi = v * kPi;
+    for (int j = 0; j <= slices; ++j) {
+      const float u = static_cast<float>(j) / slices;
+      const float theta = u * 2.0f * kPi;
+      const glm::vec3 n{std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta)};
+      m.vertices.push_back({glm::vec3{0, 0.5f, 0} + n * 0.5f, {u, v}, n});
+    }
+  }
+  const auto row = static_cast<std::uint32_t>(slices + 1);
+  for (int i = 0; i < stacks; ++i) {
+    for (int j = 0; j < slices; ++j) {
+      const std::uint32_t a = static_cast<std::uint32_t>(i) * row + static_cast<std::uint32_t>(j);
+      const std::uint32_t b = a + row;
+      for (std::uint32_t k : {a, b, a + 1, a + 1, b, b + 1}) m.indices.push_back(k);
+    }
+  }
+  return m;
+}
+
 MeshData makeBillboardQuad() {
   // Texture rows run top to bottom, so v = 0 is the top of the picture.
-  return {{{{-0.5f, 0.0f, 0.0f}, {0.0f, 1.0f}},
-           {{0.5f, 0.0f, 0.0f}, {1.0f, 1.0f}},
-           {{0.5f, 1.0f, 0.0f}, {1.0f, 0.0f}},
-           {{-0.5f, 1.0f, 0.0f}, {0.0f, 0.0f}}},
+  return {{{{-0.5f, 0.0f, 0.0f}, {0.0f, 1.0f}, {0, 0, 1}},
+           {{0.5f, 0.0f, 0.0f}, {1.0f, 1.0f}, {0, 0, 1}},
+           {{0.5f, 1.0f, 0.0f}, {1.0f, 0.0f}, {0, 0, 1}},
+           {{-0.5f, 1.0f, 0.0f}, {0.0f, 0.0f}, {0, 0, 1}}},
           {0, 1, 2, 0, 2, 3}};
 }
 
 MeshData makeGroundQuad() {
-  return {{{{-0.5f, 0.0f, -0.5f}, {0.0f, 0.0f}},
-           {{0.5f, 0.0f, -0.5f}, {1.0f, 0.0f}},
-           {{0.5f, 0.0f, 0.5f}, {1.0f, 1.0f}},
-           {{-0.5f, 0.0f, 0.5f}, {0.0f, 1.0f}}},
+  return {{{{-0.5f, 0.0f, -0.5f}, {0.0f, 0.0f}, {0, 1, 0}},
+           {{0.5f, 0.0f, -0.5f}, {1.0f, 0.0f}, {0, 1, 0}},
+           {{0.5f, 0.0f, 0.5f}, {1.0f, 1.0f}, {0, 1, 0}},
+           {{-0.5f, 0.0f, 0.5f}, {0.0f, 1.0f}, {0, 1, 0}}},
           {0, 2, 1, 0, 3, 2}};
 }
 

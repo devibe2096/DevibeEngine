@@ -1,0 +1,36 @@
+#include "devibe/scene/prefabs.h"
+
+#include <array>
+
+namespace devibe::scene {
+namespace {
+
+constexpr glm::vec4 kWhite{1.0f};
+
+constexpr std::array<PrefabInfo, static_cast<std::size_t>(PrefabKind::Count)> kPrefabs{{
+    {PrefabKind::Player, "player", "プレイヤー", "Player", PrefabShape::Billboard, {1, 1, 1}, kWhite, {1.0f, 1.5f}, false},
+    {PrefabKind::Character, "character", "紙の人", "Paper person", PrefabShape::Billboard, {1, 1, 1}, kWhite, {1.0f, 1.5f}, true},
+    {PrefabKind::Tree, "tree", "木", "Tree", PrefabShape::Billboard, {1, 1, 1}, kWhite, {1.6f, 2.4f}, true},
+    {PrefabKind::Cube, "cube", "立方体", "Cube", PrefabShape::Box, {1, 1, 1}, {0.96f, 0.66f, 0.38f, 1}, {1, 1}, true},
+    {PrefabKind::Plate, "plate", "床板", "Floor plate", PrefabShape::Box, {2, 0.2f, 2}, {0.78f, 0.82f, 0.90f, 1}, {1, 1}, true},
+    {PrefabKind::Ramp, "ramp", "坂", "Ramp", PrefabShape::Ramp, {1, 1, 2}, {0.98f, 0.85f, 0.42f, 1}, {1, 1}, true},
+    {PrefabKind::Cylinder, "cylinder", "円柱", "Cylinder", PrefabShape::Cylinder, {1, 1, 1}, {0.45f, 0.78f, 0.76f, 1}, {1, 1}, true},
+    {PrefabKind::Sphere, "sphere", "球", "Sphere", PrefabShape::Sphere, {1, 1, 1}, {0.94f, 0.58f, 0.66f, 1}, {1, 1}, true},
+    {PrefabKind::Cone, "cone", "円錐", "Cone", PrefabShape::Cone, {1, 1, 1}, {0.66f, 0.58f, 0.90f, 1}, {1, 1}, true},
+}};
+
+}  // namespace
+
+std::span<const PrefabInfo> allPrefabs() { return kPrefabs; }
+
+const PrefabInfo& prefabInfo(PrefabKind kind) {
+  return kPrefabs[static_cast<std::size_t>(kind)];
+}
+
+std::optional<PrefabKind> prefabFromId(std::string_view id) {
+  for (const PrefabInfo& p : kPrefabs)
+    if (id == p.id) return p.kind;
+  return std::nullopt;
+}
+
+}  // namespace devibe::scene

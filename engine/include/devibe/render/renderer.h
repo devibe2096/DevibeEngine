@@ -22,6 +22,7 @@ namespace devibe::render {
 struct Vertex {
   glm::vec3 position;
   glm::vec2 uv;
+  glm::vec3 normal{0.0f, 0.0f, 1.0f};
 };
 
 struct MeshHandle {
@@ -54,6 +55,9 @@ struct DrawItem {
   glm::vec4 tint{1.0f};
   glm::vec2 uvScale{1.0f};
   BlendMode blend = BlendMode::Cutout;
+  // Lit: shaded by a sun light, and the texture is laid on in world space (1 texture repeat
+  // per meter), so prototype blocks show a steady 1 m grid however they are scaled.
+  bool lit = false;
 };
 
 class Renderer {

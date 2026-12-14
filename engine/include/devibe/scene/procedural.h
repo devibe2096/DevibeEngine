@@ -22,6 +22,8 @@ Image makeCheckerImage();          // 2x2 ground tiles
 Image makePaperCharacterImage();   // little person facing right, with a white paper edge
 Image makePaperTreeImage();
 Image makeShadowImage();           // soft dark ellipse
+Image makeRingImage();             // selection ring (white, tinted when drawn)
+Image makePrototypeGridImage();    // light tile with border lines: 1 tile = 1 m on blocks
 
 struct MeshData {
   std::vector<render::Vertex> vertices;
@@ -30,5 +32,13 @@ struct MeshData {
 
 MeshData makeBillboardQuad();  // x -0.5..0.5, y 0..1, facing +Z
 MeshData makeGroundQuad();     // x,z -0.5..0.5 at y = 0, facing up
+
+// Prototype shapes. All fit in the box x,z -0.5..0.5, y 0..1 (pivot at the bottom center),
+// so position = the point the shape stands on.
+MeshData makeCubeMesh();
+MeshData makeRampMesh();       // slope rises toward -Z
+MeshData makeCylinderMesh(int segments = 32);
+MeshData makeConeMesh(int segments = 32);
+MeshData makeSphereMesh(int stacks = 16, int slices = 32);
 
 }  // namespace devibe::scene

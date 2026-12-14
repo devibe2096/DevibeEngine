@@ -29,7 +29,13 @@ FetchContent_Declare(stb
   URL https://github.com/nothings/stb/archive/21866938dc8288aec83f31bb02e655a0d3847cd7.tar.gz
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 
-FetchContent_MakeAvailable(glfw glm imgui stb)
+# nlohmann/json: scene files
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_Declare(json
+  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+
+FetchContent_MakeAvailable(glfw glm imgui stb json)
 
 # ImGui has no CMake file of its own.
 add_library(imgui STATIC

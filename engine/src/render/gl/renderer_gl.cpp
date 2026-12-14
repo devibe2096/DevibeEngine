@@ -18,29 +18,48 @@ using namespace devibe::gl;
 constexpr const char* kVertexSource = R"(#version 330 core
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec3 aNormal;
 uniform mat4 uViewProjection;
 uniform mat4 uModel;
 uniform vec2 uUVScale;
 out vec2 vUV;
 out float vDepth;
+out vec3 vWorldPos;
+out vec3 vNormal;
 void main() {
   vec4 world = uModel * vec4(aPosition, 1.0);
   gl_Position = uViewProjection * world;
   vUV = aUV * uUVScale;
   vDepth = gl_Position.w;
+  vWorldPos = world.xyz;
+  vNormal = mat3(transpose(inverse(uModel))) * aNormal;
 }
 )";
 
 constexpr const char* kFragmentSource = R"(#version 330 core
 in vec2 vUV;
 in float vDepth;
+in vec3 vWorldPos;
+in vec3 vNormal;
 uniform sampler2D uTexture;
 uniform vec4 uTint;
 uniform float uAlphaCutoff;
 uniform vec3 uFogColor;
+uniform int uLit;
 out vec4 oColor;
 void main() {
-  vec4 c = texture(uTexture, vUV) * uTint;
+  vec4 c;
+  if (uLit == 1) {
+    vec3 n = normalize(vNormal);
+    vec3 an = abs(n);
+    vec2 uv = (an.y >= an.x && an.y >= an.z) ? vWorldPos.xz
+            : (an.x >= an.z ? vWorldPos.zy : vWorldPos.xy);
+    c = texture(uTexture, uv) * uTint;
+    float sun = max(dot(n, normalize(vec3(0.45, 0.85, 0.30))), 0.0);
+    c.rgb *= 0.50 + 0.42 * sun + 0.10 * n.y;
+  } else {
+    c = texture(uTexture, vUV) * uTint;
+  }
   if (c.a < uAlphaCutoff) discard;
   // gentle distance haze so the far ground fades into the sky
   float fog = clamp((vDepth - 22.0) / 40.0, 0.0, 0.6);
@@ -115,6 +134,7 @@ class OpenGLRenderer final : public Renderer {
     uTint_ = GetUniformLocation(program_, "uTint");
     uAlphaCutoff_ = GetUniformLocation(program_, "uAlphaCutoff");
     uFogColor_ = GetUniformLocation(program_, "uFogColor");
+    uLit_ = GetUniformLocation(program_, "uLit");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
     return true;
@@ -139,6 +159,9 @@ class OpenGLRenderer final : public Renderer {
     EnableVertexAttribArray(1);
     VertexAttribPointer(1, 2, kFloat, kFalse, sizeof(Vertex),
                         reinterpret_cast<const void*>(offsetof(Vertex, uv)));
+    EnableVertexAttribArray(2);
+    VertexAttribPointer(2, 3, kFloat, kFalse, sizeof(Vertex),
+                        reinterpret_cast<const void*>(offsetof(Vertex, normal)));
     BindVertexArray(0);
     m.indexCount = static_cast<GLsizei>(indices.size());
     meshes_.push_back(m);
@@ -237,6 +260,7 @@ class OpenGLRenderer final : public Renderer {
     UniformMatrix4fv(uModel_, 1, kFalse, glm::value_ptr(item.model));
     Uniform2fv(uUVScale_, 1, glm::value_ptr(item.uvScale));
     Uniform4fv(uTint_, 1, glm::value_ptr(item.tint));
+    Uniform1i(uLit_, item.lit ? 1 : 0);
     BindVertexArray(m.vao);
     DrawElements(kTriangles, m.indexCount, kUnsignedInt, nullptr);
     ++drawCalls_;
@@ -245,7 +269,7 @@ class OpenGLRenderer final : public Renderer {
   bool loaded_ = false;
   GLuint program_ = 0;
   GLint uViewProjection_ = -1, uModel_ = -1, uUVScale_ = -1, uTint_ = -1, uAlphaCutoff_ = -1,
-        uFogColor_ = -1;
+        uFogColor_ = -1, uLit_ = -1;
   std::vector<GLMesh> meshes_;
   std::vector<GLuint> textures_;
   std::vector<DrawItem> items_;
