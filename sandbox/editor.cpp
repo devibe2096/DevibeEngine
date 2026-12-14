@@ -67,24 +67,24 @@ bool toggleButton(const char* text, bool active, ImVec2 size = ImVec2{0, 0}) {
 }  // namespace
 
 Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
-               fs::path projectRoot)
-    : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(projectRoot)) {
-  sceneDir_ = root_ / "scenes";
+               fs::path engineRoot, project::Project project)
+    : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(engineRoot)), project_(std::move(project)) {
+  sceneDir_ = project_.scenesDir();
   assets_ = scene::createSceneAssets(renderer_);
   scene::createGround(reg_, assets_);
   code_.setRoot(root_);
   // game UI: parts from Canvas Conductor's format (+ game/ui/components/*.json if present)
   std::error_code ec;
-  if (fs::exists(root_ / "game" / "ui" / "components", ec)) uiCatalog_.loadDirectory(toUtf8(root_ / "game" / "ui" / "components"));
+  if (fs::exists(project_.uiDir() / "components", ec)) uiCatalog_.loadDirectory(toUtf8(project_.uiDir() / "components"));
   if (!uiFont_.loadSystemFont()) std::fprintf(stderr, "[UI] no system font found; UI text will be empty\n");
-  uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(root_ / "game"));
-  gameInput_ = std::make_unique<GameInput>(root_ / "game" / "input.json");
+  uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(project_.dir));
+  gameInput_ = std::make_unique<GameInput>(project_.inputFile());
   reloadHud();
 }
 
 bool Editor::reloadHud() {
   std::string error;
-  if (!hud_.loadFile(toUtf8(root_ / "game" / "ui" / "hud.ui.json"), &error)) {
+  if (!hud_.loadFile(toUtf8(project_.uiDir() / "hud.ui.json"), &error)) {
     std::fprintf(stderr, "[UI] %s\n", error.c_str());
     return false;
   }
@@ -228,7 +228,7 @@ fs::path Editor::exportDir() const {
     const std::string e = ext;
     if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0) name.resize(name.size() - e.size());
   }
-  return root_ / "exports" / fromUtf8(name);
+  return project_.exportsDir() / fromUtf8(name);
 }
 
 int Editor::exportForOtherEngines(const fs::path& dir) {
@@ -805,6 +805,14 @@ void Editor::drawToolPanel(bool ja) {
     ImGui::EndDisabled();
   }
 
+  ImGui::SeparatorText(T(ja, "プロジェクト", "Project"));
+  ImGui::TextUnformatted(project_.name.c_str());
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", toUtf8(project_.dir).c_str());
+  ImGui::SameLine();
+  if (ImGui::SmallButton(T(ja, "フォルダ", "Folder"))) openWithSystem(project_.dir);
+  ImGui::SameLine();
+  if (ImGui::SmallButton(T(ja, "切り替える", "Switch"))) switchProject_ = true;
+
   ImGui::SeparatorText(T(ja, "シーン", "Scene"));
   const std::string name = currentFile_.empty() ? std::string(T(ja, "（まだ保存していません）", "(not saved yet)"))
                                                 : toUtf8(currentFile_.filename());
@@ -986,7 +994,7 @@ void Editor::drawFilePopups(bool ja) {
   if (importPopup_) {
     importFiles_.clear();
     std::error_code ec;
-    const fs::path dir = root_ / "exports";
+    const fs::path dir = project_.exportsDir();
     if (fs::exists(dir, ec)) {
       for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const auto ext = it->path().extension();
@@ -1001,11 +1009,11 @@ void Editor::drawFilePopups(bool ja) {
     ImGui::TextUnformatted(T(ja, "読み込むファイルを選んでください", "Choose a file"));
     ImGui::TextDisabled("%s", T(ja, ".gltf / .csv は置いた物を入れ替え（Ctrl+Z で戻せる）、.json は数値だけ",
                                 ".gltf / .csv replace objects (undoable), .json numbers only"));
-    ImGui::TextDisabled("%s", toUtf8(root_ / "exports").c_str());
+    ImGui::TextDisabled("%s", toUtf8(project_.exportsDir()).c_str());
     if (importFiles_.empty()) ImGui::TextUnformatted(T(ja, "（exports フォルダにファイルがありません）", "(no files)"));
     ImGui::BeginChild("files", ImVec2{460, std::min(360.0f, 24.0f * (importFiles_.size() + 1))});
     for (const fs::path& p : importFiles_) {
-      const std::string label = toUtf8(fs::relative(p, root_ / "exports"));
+      const std::string label = toUtf8(fs::relative(p, project_.exportsDir()));
       if (ImGui::Selectable(label.c_str())) {
         importFromFile(p);
         ImGui::CloseCurrentPopup();

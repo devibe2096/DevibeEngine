@@ -39,6 +39,7 @@ class Window {
   // The picture shown in the title bar and task bar (RGBA, rows top to bottom).
   void setIcon(int width, int height, const unsigned char* rgba);
   void setDecorated(bool decorated);
+  void setTitle(const char* utf8);
   void setSize(int width, int height);
   void centerOnScreen();
   void show();

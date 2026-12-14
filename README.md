@@ -37,6 +37,12 @@
 - ビルドエラー: `run.bat` / `test.bat` で最後にビルドしたときのエラーと警告。タブに件数が出る。押すとその行を開く
 - 「自動で最新にする」が入っていると、ファイルやビルド結果が変わったら2秒以内に表示が変わる（AI が直したところをすぐ見られる）
 
+### プロジェクト
+
+起動すると、最近のプロジェクトの一覧が出る（Unreal / Godot と同じ）。「作って開く」で新しく作るか、「開く…」でフォルダーを選ぶ。
+プロジェクトはフォルダー 1 つで、種類ごとに置き場所が決まっている（scenes / ui / images / models / audio / scripts / fonts / data / input.json）。
+見本は `projects/starter`。決まりは `engine/include/devibe/project/project.h` と、各プロジェクトの README.md。
+
 ### アイコン・スプラッシュ・バージョン
 
 `branding/` の絵を差し替えると変わる。バージョンはコミットのたびに自動で進む。詳しくは [branding/README.md](branding/README.md)。ログは `logs/devibe.log`（エディターの「ログを見る」でも見られる）。
@@ -47,7 +53,7 @@
 
 ### ゲームの UI の層
 
-プレイ中、ゲームの上に UI（HUD）が重なる。中身は `game/ui/hud.ui.json`（Canvas Conductor の書き出しと同じ形）。
+プレイ中、ゲームの上に UI（HUD）が重なる。中身は `projects/starter/ui/hud.ui.json`（Canvas Conductor の書き出しと同じ形）。
 F3 で出す・隠す。詳しくは [docs/ui-layer.md](docs/ui-layer.md)。
 
 ### 他のエンジンへ渡す
@@ -86,6 +92,7 @@ tests/                             自動テスト（CTest）
 - `scene`: ブロックの形、保存→読み込みで同じになること、積み重ね、坂を上れて壁は通れないこと、エラー行の読み取り など。
 - `canvas`: UI の層。Canvas Conductor の形式を読めるか、並べ方、クリック・スライダー・文字入力・スクロール。
 - `sandbox_game_ui`: 本物のゲーム画面で、マウスをまねて UI を操作する（スライダー、チェック、名前を入れて Enter、隠すボタン）。
+- `project`: プロジェクトの作成・読み込み・ファイルの一覧・最近のプロジェクト。
 - `input`: 操作名での入力。キーとボタン、機械ごとの決定ボタン、スティック、設定ファイル。
 - `sandbox_controller`: 「Switch Pro のふり」をしたコントローラーで、歩く・ジャンプ・決定。
 - `sandbox_splash`: スプラッシュ画面が描けるか。

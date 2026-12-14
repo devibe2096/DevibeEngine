@@ -10,6 +10,9 @@
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
 //   --splash-shot FILE  save the splash screen as PNG and quit
+//   --project DIR       open this project (a folder with project.devibe.json) without the project list
+//   --recent-file F     keep the recent projects list in F (tests)
+//   --project-list-shot FILE  save the project list screen as PNG and quit
 //   --no-splash         start without the splash screen
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
@@ -22,7 +25,9 @@
 //   --screenshot FILE   save the last frame as PNG
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +51,8 @@
 #include "editor.h"
 #include "os_open.h"
 #include "splash.h"
+#include "project_browser.h"
+#include "devibe/project/project.h"
 
 using namespace devibe;
 using devibe::app::sendOutputToLogFileIfNoConsole;
@@ -69,6 +76,7 @@ struct Options {
   bool uiDemo = false;
   bool padDemo = false;
   bool noSplash = false;
+  std::string project, recentFile, projectBrowserShot;
   std::string splashShot;
   bool inputPanel = false;
   std::string lookFrom;  // "+x" "-x" "+y" "-y" "+z" "-z": like clicking the corner axes
@@ -98,6 +106,9 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
     else if (!std::strcmp(a, "--no-splash")) o.noSplash = true;
+    else if (!std::strcmp(a, "--project")) o.project = next();
+    else if (!std::strcmp(a, "--recent-file")) o.recentFile = next();
+    else if (!std::strcmp(a, "--project-list-shot")) o.projectBrowserShot = next();
     else if (!std::strcmp(a, "--splash-shot")) o.splashShot = next();
     else if (!std::strcmp(a, "--input-panel")) o.inputPanel = true;
     else if (!std::strcmp(a, "--look-from")) o.lookFrom = next();
@@ -256,63 +267,39 @@ struct PadDemo {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  const Options opt = parseOptions(argc, argv);
-  const fs::path root = findProjectRoot(opt, argv[0]);
+constexpr int kSwitchProject = 1000;
 
-  sendOutputToLogFileIfNoConsole(root / "logs" / "devibe.log");
-  // The splash screen shows while starting, except for tests and screenshots (no window / fixed frames).
-  const bool splash = !opt.hidden && opt.frames < 0 && !opt.noSplash;
-  const std::string title = std::string("Devibe Engine ") + DEVIBE_VERSION;
+// The project list until one is chosen (or the window is closed). With shot set: draw a few frames,
+// save a picture, and stop.
+std::optional<project::Project> runProjectBrowser(platform::Window& window, render::Renderer& renderer,
+                                                  ui::ImGuiLayer& imgui, project::RecentProjects& recent,
+                                                  const fs::path& root, const std::string& shot = {}) {
+  app::ProjectBrowser browser(recent, root);
+  for (int frame = 0; !window.shouldClose(); ++frame) {
+    window.pollEvents();
+    renderer.beginFrame(window.framebufferWidth(), window.framebufferHeight(), glm::vec4{0.09f, 0.1f, 0.13f, 1.0f});
+    renderer.endFrame();
+    imgui.beginFrame();
+    auto chosen = browser.draw(imgui.hasJapaneseFont());
+    imgui.endFrame();
+    if (!shot.empty() && frame == 3) {
+      const int w = window.framebufferWidth(), h = window.framebufferHeight();
+      const bool saved = writePng(shot, w, h, renderer.readPixels(w, h));
+      std::printf("Project list saved: %s\n", saved ? shot.c_str() : "(failed)");
+      return std::nullopt;
+    }
+    window.swapBuffers();
+    if (chosen) return chosen;
+  }
+  return std::nullopt;
+}
 
-  platform::WindowDesc wd;
-  wd.title = title.c_str();
-  if (!opt.splashShot.empty()) {  // draw the splash screen once into a file, then stop
-    wd.width = app::Splash::kWidth;
-    wd.height = app::Splash::kHeight;
-    wd.visible = false;
-    auto w = platform::Window::create(wd);
-    auto r = render::createOpenGLRenderer();
-    if (!w || !r->init(*w)) return 1;
-    app::Splash s(*w, *r, root / "branding");
-    const auto pixels = s.capture("エディターの準備…", 0.45f);
-    const bool saved = writePng(opt.splashShot, w->framebufferWidth(), w->framebufferHeight(), pixels);
-    std::printf("Splash saved: %s (version %s)\n", opt.splashShot.c_str(), DEVIBE_VERSION);
-    return saved ? 0 : 1;
-  }
-  wd.visible = !opt.hidden;
-  wd.vsync = opt.frames < 0;
-  if (splash) {
-    wd.width = app::Splash::kWidth;
-    wd.height = app::Splash::kHeight;
-    wd.decorated = false;
-    wd.centered = true;
-  }
-  auto window = platform::Window::create(wd);
-  if (!window) {
-    std::fprintf(stderr, "Could not open a window (OpenGL 3.3 needed).\n");
-    return 1;
-  }
-  auto renderer = render::createOpenGLRenderer();
-  if (!renderer->init(*window)) return 1;
-  const double startTime = window->timeSeconds();
-  std::unique_ptr<app::Splash> splashScreen;
-  if (splash) {
-    splashScreen = std::make_unique<app::Splash>(*window, *renderer, root / "branding");
-    splashScreen->show("画面の準備…", 0.15f);
-  } else {
-    std::vector<std::uint8_t> icon;
-    int iw = 0, ih = 0;
-    if (loadImage(toUtf8String(root / "branding" / "icon.png"), iw, ih, icon)) window->setIcon(iw, ih, icon.data());
-  }
-  ui::ImGuiLayer imgui;
-  if (!imgui.init(*window, *renderer)) return 1;
-  ImGui::GetIO().IniFilename = opt.frames > 0 ? nullptr : "imgui.ini";
-  if (splashScreen) splashScreen->show("エディターの準備…", 0.45f);
-
-  app::Editor editor(*window, *renderer, imgui, root);
-  if (splashScreen) splashScreen->show("シーンを開いています…", 0.75f);
-  const fs::path mainScene = root / "scenes" / "main.scene.json";
+int runEditor(const Options& opt, platform::Window& window_, render::Renderer& renderer_, ui::ImGuiLayer& imgui,
+              const fs::path& root, const project::Project& proj) {
+  auto* window = &window_;
+  auto* renderer = &renderer_;
+  app::Editor editor(*window, *renderer, imgui, root, proj);
+  const fs::path mainScene = proj.path(proj.mainScene);
   std::error_code ec;
   if (!opt.scene.empty()) {
     if (!editor.openScene(fs::absolute(opt.scene))) return 1;
@@ -321,21 +308,6 @@ int main(int argc, char** argv) {
   } else {
     editor.newScene();
   }
-  if (splashScreen) {
-    // keep the logo up for a moment, so it does not just flash by
-    while (window->timeSeconds() - startTime < 1.2 && !window->shouldClose()) {
-      const float t = static_cast<float>((window->timeSeconds() - startTime) / 1.2);
-      splashScreen->show("準備ができました", 0.75f + 0.25f * std::min(1.0f, t));
-    }
-    splashScreen.reset();
-    // turn the splash into the editor window
-    window->setDecorated(true);
-    window->setSize(1280, 720);
-    window->centerOnScreen();
-    window->focus();
-  }
-  std::printf("Devibe Engine %s started in %.2f s (project %s)\n", DEVIBE_VERSION,
-              window->timeSeconds() - startTime, toUtf8String(root).c_str());
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.inputPanel) editor.showInputSettings(true);
   if (opt.lookFrom.size() == 2) editor.lookFromAxis(opt.lookFrom[1] - 'x', opt.lookFrom[0] == '+');
@@ -389,6 +361,7 @@ int main(int argc, char** argv) {
     window->swapBuffers();
     ++frame;
     if (opt.frames > 0 && frame >= opt.frames) break;
+    if (editor.wantsProjectSwitch()) return kSwitchProject;
   }
 
   if (!opt.selftest) return 0;
@@ -472,4 +445,112 @@ int main(int argc, char** argv) {
     report("parameters.json reads back", editor.importFromFile(dir / "parameters.json"));
   }
   return ok ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+  const Options opt = parseOptions(argc, argv);
+  const fs::path root = findProjectRoot(opt, argv[0]);
+
+  sendOutputToLogFileIfNoConsole(root / "logs" / "devibe.log");
+  // The splash screen shows while starting, except for tests and screenshots (no window / fixed frames).
+  const bool splash = !opt.hidden && opt.frames < 0 && !opt.noSplash;
+  const std::string title = std::string("Devibe Engine ") + DEVIBE_VERSION;
+
+  platform::WindowDesc wd;
+  wd.title = title.c_str();
+  if (!opt.splashShot.empty()) {  // draw the splash screen once into a file, then stop
+    wd.width = app::Splash::kWidth;
+    wd.height = app::Splash::kHeight;
+    wd.visible = false;
+    auto w = platform::Window::create(wd);
+    auto r = render::createOpenGLRenderer();
+    if (!w || !r->init(*w)) return 1;
+    app::Splash s(*w, *r, root / "branding");
+    const auto pixels = s.capture("エディターの準備…", 0.45f);
+    const bool saved = writePng(opt.splashShot, w->framebufferWidth(), w->framebufferHeight(), pixels);
+    std::printf("Splash saved: %s (version %s)\n", opt.splashShot.c_str(), DEVIBE_VERSION);
+    return saved ? 0 : 1;
+  }
+  wd.visible = !opt.hidden;
+  wd.vsync = opt.frames < 0 && !opt.hidden;  // a hidden window with vsync can wait forever
+  if (splash) {
+    wd.width = app::Splash::kWidth;
+    wd.height = app::Splash::kHeight;
+    wd.decorated = false;
+    wd.centered = true;
+  }
+  auto window = platform::Window::create(wd);
+  if (!window) {
+    std::fprintf(stderr, "Could not open a window (OpenGL 3.3 needed).\n");
+    return 1;
+  }
+  auto renderer = render::createOpenGLRenderer();
+  if (!renderer->init(*window)) return 1;
+  const double startTime = window->timeSeconds();
+  std::unique_ptr<app::Splash> splashScreen;
+  if (splash) {
+    splashScreen = std::make_unique<app::Splash>(*window, *renderer, root / "branding");
+    splashScreen->show("画面の準備…", 0.15f);
+  } else {
+    std::vector<std::uint8_t> icon;
+    int iw = 0, ih = 0;
+    if (loadImage(toUtf8String(root / "branding" / "icon.png"), iw, ih, icon)) window->setIcon(iw, ih, icon.data());
+  }
+  ui::ImGuiLayer imgui;
+  if (!imgui.init(*window, *renderer)) return 1;
+  ImGui::GetIO().IniFilename = opt.frames > 0 ? nullptr : "imgui.ini";
+  if (splashScreen) splashScreen->show("エディターの準備…", 0.45f);
+
+
+  // Which project: --project DIR, the starter project for tests, otherwise the project list.
+  project::RecentProjects recent(opt.recentFile.empty() ? project::RecentProjects::defaultFile() : fs::path(opt.recentFile));
+  std::optional<project::Project> chosen;
+  if (!opt.project.empty()) {
+    std::string error;
+    chosen = project::loadProject(fs::absolute(opt.project), &error);
+    if (!chosen) {
+      std::fprintf(stderr, "%s\n", error.c_str());
+      return 1;
+    }
+  } else if (opt.projectBrowserShot.empty() && (opt.frames > 0 || opt.hidden || !opt.scene.empty())) {
+    chosen = project::loadProject(root / "projects" / "starter");
+  }
+  bool firstWindow = true;
+  for (;;) {
+    if (splashScreen) {
+      // keep the logo up for a moment, so it does not just flash by
+      while (window->timeSeconds() - startTime < 1.2 && !window->shouldClose()) {
+        const float t = static_cast<float>((window->timeSeconds() - startTime) / 1.2);
+        splashScreen->show("準備ができました", 0.45f + 0.55f * std::min(1.0f, t));
+      }
+      splashScreen.reset();
+    }
+    if (firstWindow && splash) {
+      // turn the splash into the editor window
+      window->setDecorated(true);
+      window->setSize(1280, 720);
+      window->centerOnScreen();
+      window->focus();
+    }
+    firstWindow = false;
+    if (!chosen) {
+      if (opt.projectBrowserShot.empty()) {
+        chosen = runProjectBrowser(*window, *renderer, imgui, recent, root);
+      } else {
+        runProjectBrowser(*window, *renderer, imgui, recent, root, opt.projectBrowserShot);
+        return 0;
+      }
+      if (!chosen) return 0;  // the window was closed
+    }
+    recent.touch(*chosen, std::chrono::duration_cast<std::chrono::seconds>(
+                              std::chrono::system_clock::now().time_since_epoch()).count());
+    recent.save();
+    window->setTitle((title + "  -  " + chosen->name).c_str());
+    std::printf("Devibe Engine %s started in %.2f s (project %s)\n", DEVIBE_VERSION,
+                window->timeSeconds() - startTime, toUtf8String(chosen->dir).c_str());
+    const int result = runEditor(opt, *window, *renderer, imgui, root, *chosen);
+    if (result != kSwitchProject) return result;
+    chosen.reset();
+    window->setTitle(title.c_str());
+  }
 }

@@ -13,6 +13,7 @@
 #include "devibe/canvas/canvas.h"
 #include "devibe/canvas/font.h"
 #include "devibe/core/ecs.h"
+#include "devibe/project/project.h"
 #include "devibe/scene/camera.h"
 #include "devibe/scene/scene_data.h"
 #include "devibe/scene/scene_world.h"
@@ -35,7 +36,11 @@ enum class Tool { Select, Place };
 class Editor {
  public:
   Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
-         std::filesystem::path projectRoot);
+         std::filesystem::path engineRoot, project::Project project);
+
+  const project::Project& project() const { return project_; }
+  // True after "switch project" was pressed: the program goes back to the project list.
+  bool wantsProjectSwitch() const { return switchProject_; }
 
   void newScene();  // the starter layout
   bool openScene(const std::filesystem::path& path);
@@ -95,7 +100,9 @@ class Editor {
   platform::Window& window_;
   render::Renderer& renderer_;
   ui::ImGuiLayer& imgui_;
-  std::filesystem::path root_;
+  std::filesystem::path root_;  // the engine folder (code viewer, logs)
+  project::Project project_;      // the game being made (scenes, ui, input, exports)
+  bool switchProject_ = false;
   std::filesystem::path sceneDir_;
 
   ecs::Registry reg_;

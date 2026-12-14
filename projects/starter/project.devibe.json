@@ -1,0 +1,7 @@
+{
+  "format": "devibe-project",
+  "version": 1,
+  "name": "はじめのプロジェクト",
+  "mainScene": "scenes/main.scene.json",
+  "engineVersion": "0.1"
+}

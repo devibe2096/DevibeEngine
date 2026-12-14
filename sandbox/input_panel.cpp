@@ -147,9 +147,9 @@ void GameInput::drawSettings(bool* open, bool ja) {
     ImGui::EndTable();
   }
   if (!message_.empty()) ImGui::TextUnformatted(message_.c_str());
-  if (ImGui::Button(T(ja, "保存（game/input.json）", "Save"))) {
+  if (ImGui::Button(T(ja, "保存（input.json）", "Save"))) {
     std::string error;
-    message_ = save(&error) ? "保存しました: game/input.json" : error;
+    message_ = save(&error) ? "保存しました: input.json" : error;
   }
   ImGui::SameLine();
   if (ImGui::Button(T(ja, "はじめの割り当てに戻す", "Reset to defaults"))) {

@@ -1,3 +1,4 @@
+#define _CRT_SECURE_NO_WARNINGS  // fopen
 // Input actions: keys and controller buttons -> named actions. No window or controller needed.
 #include <cstdio>
 #include <string>
@@ -134,7 +135,7 @@ TEST_CASE(every_key_has_a_name) {
 }
 
 TEST_CASE(shipped_input_file_matches_the_defaults) {
-  std::FILE* f = std::fopen(DEVIBE_SOURCE_DIR "/game/input.json", "rb");
+  std::FILE* f = std::fopen(DEVIBE_SOURCE_DIR "/projects/starter/input.json", "rb");
   CHECK(f != nullptr);
   if (!f) return;
   std::string text;

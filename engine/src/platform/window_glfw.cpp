@@ -154,6 +154,7 @@ void Window::setIcon(int width, int height, const unsigned char* rgba) {
 void Window::setDecorated(bool decorated) {
   glfwSetWindowAttrib(impl_->handle, GLFW_DECORATED, decorated ? GLFW_TRUE : GLFW_FALSE);
 }
+void Window::setTitle(const char* utf8) { glfwSetWindowTitle(impl_->handle, utf8); }
 void Window::setSize(int width, int height) { glfwSetWindowSize(impl_->handle, width, height); }
 void Window::centerOnScreen() {
   const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());

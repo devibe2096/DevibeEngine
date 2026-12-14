@@ -11,7 +11,7 @@
 
 部品の定義は Canvas Conductor の `components/*.json` と同じ 10 種を内蔵している
 （Panel, Label, Button, Image, HBox, VBox, CheckBox, Slider, TextInput, ScrollContainer）。
-`game/ui/components/` に同じ形の JSON を置くと、部品を足したり上書きしたりできる。
+`<プロジェクト>/ui/components/` に同じ形の JSON を置くと、部品を足したり上書きしたりできる。
 
 UI のファイル（`*.ui.json`）は次のどちらでも読める。
 
@@ -32,7 +32,7 @@ Canvas Conductor と違うところ:
 
 ```cpp
 canvas::CanvasLayer hud;
-hud.loadFile("game/ui/hud.ui.json", &error);
+hud.loadFile("projects/starter/ui/hud.ui.json", &error);
 hud.layout(windowSize, catalog, &font);
 for (auto& e : hud.update(input, catalog))          // ボタンが押された、値が変わった
   if (e.name == "StartButton") startGame();
@@ -45,5 +45,5 @@ canvasRenderer.draw({&hud}, catalog, font);         // 3D を描いたあと
 
 ## サンプル
 
-`game/ui/hud.ui.json`: プレイ中に出る HUD。速さのスライダー、いつも走るのチェック、名前の入力、はじめの場所へ戻るボタン、UI を隠すボタン。
+`projects/starter/ui/hud.ui.json`: プレイ中に出る HUD。速さのスライダー、いつも走るのチェック、名前の入力、はじめの場所へ戻るボタン、UI を隠すボタン。
 プレイ中は F3 で出す・隠す、「UI を読み直す」でファイルを直したものをすぐ反映できる。
