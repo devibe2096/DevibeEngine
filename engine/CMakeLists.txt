@@ -5,6 +5,9 @@ add_library(devibe_core STATIC
   src/core/build_log.cpp
   src/core/diff.cpp
   src/interchange/gltf.cpp
+  src/canvas/font.cpp
+  src/canvas/canvas.cpp
+  src/canvas/canvas_renderer.cpp
   src/interchange/tables.cpp
   src/scene/camera.cpp
   src/scene/systems.cpp

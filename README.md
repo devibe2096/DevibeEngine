@@ -37,6 +37,11 @@
 - ビルドエラー: `run.bat` / `test.bat` で最後にビルドしたときのエラーと警告。タブに件数が出る。押すとその行を開く
 - 「自動で最新にする」が入っていると、ファイルやビルド結果が変わったら2秒以内に表示が変わる（AI が直したところをすぐ見られる）
 
+### ゲームの UI の層
+
+プレイ中、ゲームの上に UI（HUD）が重なる。中身は `game/ui/hud.ui.json`（Canvas Conductor の書き出しと同じ形）。
+F3 で出す・隠す。詳しくは [docs/ui-layer.md](docs/ui-layer.md)。
+
 ### 他のエンジンへ渡す
 
 「書き出す」で `exports/<シーン名>/` に、シーン全体・選んだ物・部品1つずつの glTF、置いた物の一覧 CSV、数値の JSON ができる。
@@ -51,6 +56,7 @@ engine/
   include/devibe/scene/prefabs.h   置ける物の一覧（パレット）
   include/devibe/scene/scene_data.h シーンの保存形式（JSON）と元に戻す履歴
   include/devibe/scene/scene_world.h 置いた物の積み重ね・歩ける地形・マウスでの選択
+  include/devibe/canvas/           ゲームの UI の層（Canvas Conductor と同じ部品・形式）
   include/devibe/interchange/      他のエンジンへ渡す形式（glTF・CSV・数値 JSON）
   include/devibe/render/renderer.h 描画の窓口（ここより先だけが OpenGL を知っている）
   src/render/gl/                   OpenGL の実装。別の描画方式に替えるときはここだけ差し替え
@@ -70,6 +76,8 @@ tests/                             自動テスト（CTest）
 - `ecs` / `movement` / `camera`: 計算のテスト。斜め移動が速くならないこと、W が画面の上方向になること など。
 - `sandbox_diagonal_walk`: 本物のゲームを見えないウィンドウで起動し、W+D を1秒押した結果、キャラがちょうど斜めに 5m 進んだか確かめる。
 - `scene`: ブロックの形、保存→読み込みで同じになること、積み重ね、坂を上れて壁は通れないこと、エラー行の読み取り など。
+- `canvas`: UI の層。Canvas Conductor の形式を読めるか、並べ方、クリック・スライダー・文字入力・スクロール。
+- `sandbox_game_ui`: 本物のゲーム画面で、マウスをまねて UI を操作する（スライダー、チェック、名前を入れて Enter、隠すボタン）。
 - `interchange`: glTF / CSV / 数値 JSON の書き出しと読み戻しが一致するか、壊れたファイルを丁寧に断るか。
 - `sandbox_export`: 本物のエディタで書き出して、読み戻すと同じシーンになるか。
 - `sandbox_editor_mouse`: 本物のエディタを見えない窓で起動し、マウス操作をまねて「置く→クリックで選ぶ→戻す→やり直す→ドラッグで動かす→保存して読み込み直す」を確かめる。

@@ -26,7 +26,8 @@ constexpr KeyMap kKeyMap[] = {
     {Key::Z, GLFW_KEY_Z},         {Key::Y, GLFW_KEY_Y},
     {Key::LeftShift, GLFW_KEY_LEFT_SHIFT}, {Key::LeftCtrl, GLFW_KEY_LEFT_CONTROL},
     {Key::Space, GLFW_KEY_SPACE}, {Key::Escape, GLFW_KEY_ESCAPE}, {Key::Tab, GLFW_KEY_TAB},
-    {Key::Delete, GLFW_KEY_DELETE}, {Key::F1, GLFW_KEY_F1},       {Key::F2, GLFW_KEY_F2},
+    {Key::Delete, GLFW_KEY_DELETE}, {Key::F1, GLFW_KEY_F1},       {Key::F2, GLFW_KEY_F2}, {Key::F3, GLFW_KEY_F3},
+    {Key::Backspace, GLFW_KEY_BACKSPACE}, {Key::Enter, GLFW_KEY_ENTER},
     {Key::Num1, GLFW_KEY_1}, {Key::Num2, GLFW_KEY_2}, {Key::Num3, GLFW_KEY_3},
     {Key::Num4, GLFW_KEY_4}, {Key::Num5, GLFW_KEY_5}, {Key::Num6, GLFW_KEY_6},
     {Key::Num7, GLFW_KEY_7}, {Key::Num8, GLFW_KEY_8}, {Key::Num9, GLFW_KEY_9},
@@ -37,6 +38,7 @@ constexpr KeyMap kKeyMap[] = {
 struct Window::Impl {
   GLFWwindow* handle = nullptr;
   float pendingScroll = 0.0f;
+  std::u32string pendingText;
 };
 
 std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
@@ -68,6 +70,9 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
   glfwSetWindowUserPointer(handle, window->impl_.get());
   glfwSetScrollCallback(handle, [](GLFWwindow* w, double, double dy) {
     static_cast<Impl*>(glfwGetWindowUserPointer(w))->pendingScroll += static_cast<float>(dy);
+  });
+  glfwSetCharCallback(handle, [](GLFWwindow* w, unsigned int codepoint) {
+    static_cast<Impl*>(glfwGetWindowUserPointer(w))->pendingText += static_cast<char32_t>(codepoint);
   });
   return window;
 }
@@ -103,6 +108,9 @@ void Window::pollEvents() {
   input_.setWindowSize(static_cast<float>(ww), static_cast<float>(wh));
   input_.addScroll(impl_->pendingScroll);
   impl_->pendingScroll = 0.0f;
+  for (char32_t c : impl_->pendingText) input_.addTypedChar(c);
+  impl_->pendingText.clear();
+  if (glfwGetKey(impl_->handle, GLFW_KEY_KP_ENTER) == GLFW_PRESS) input_.setDown(Key::Enter, true);
 }
 
 void Window::swapBuffers() { glfwSwapBuffers(impl_->handle); }

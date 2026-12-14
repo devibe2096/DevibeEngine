@@ -1,5 +1,5 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene interchange)
+foreach(name ecs movement camera scene interchange canvas)
   add_executable(test_${name} test_${name}.cpp)
   target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})
@@ -21,6 +21,11 @@ add_test(NAME sandbox_editor_mouse
          COMMAND DevibeSandbox --hidden --edit-demo --frames 40 --selftest
                  --save "${CMAKE_CURRENT_BINARY_DIR}/editor_test.scene.json")
 set_tests_properties(sandbox_editor_mouse PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Plays with a simulated mouse on the game UI layer: slider, check box, typing, hide button.
+add_test(NAME sandbox_game_ui
+         COMMAND DevibeSandbox --hidden --new --ui-demo --frames 20 --selftest)
+set_tests_properties(sandbox_game_ui PROPERTIES LABELS "gpu" TIMEOUT 120)
 
 # Exports the starter scene for other engines (glTF / CSV / parameters) and reads it back.
 add_test(NAME sandbox_export

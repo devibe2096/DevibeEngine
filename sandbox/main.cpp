@@ -9,6 +9,7 @@
 //   --demo              play mode, simulated W+D (diagonal walk) for 1 s
 //   --edit-demo         simulated mouse: place a cube, pick it, undo/redo, drag it
 //   --save FILE         (with --edit-demo) save, reload and compare
+//   --ui-demo           Play mode with a scripted mouse on the game UI (slider, check box, typing, button)
 //   --export DIR        write glTF / CSV / parameters for other engines into DIR
 //                       (with --selftest: read scene.gltf and objects.csv back and compare)
 //   --code-tab N        open the code viewer on tab N (0 files, 1 changes, 2 errors)
@@ -26,6 +27,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 
+#include "devibe/canvas/canvas.h"
 #include "devibe/core/image_io.h"
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
@@ -53,6 +55,7 @@ struct Options {
   bool editDemo = false;
   bool selftest = false;
   int codeTab = -1;
+  bool uiDemo = false;
   int codeLine = 0;
   std::string scene, root, save, screenshot, codeFile, codeSearch, exportDir;
 };
@@ -76,6 +79,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--root")) o.root = next();
     else if (!std::strcmp(a, "--save")) o.save = next();
     else if (!std::strcmp(a, "--export")) o.exportDir = next();
+    else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
   }
   return o;
@@ -161,6 +165,45 @@ struct EditDemo {
   }
 };
 
+// Scripted mouse/keyboard on the game UI layer for --ui-demo (Play mode).
+struct UiDemo {
+  bool sliderOk = false, checkOk = false, typeOk = false, hideOk = false, blockOk = false;
+  glm::vec2 target{0.0f};
+
+  static glm::vec2 centerOf(app::Editor& ed, const char* name, float fx = 0.5f) {
+    const canvas::Node* n = ed.hud().find(name);
+    if (!n) return {-100.0f, -100.0f};
+    return ed.hud().toWindow({n->rect.x + n->rect.w * fx, n->rect.y + n->rect.h * 0.5f});
+  }
+
+  void step(int frame, app::Editor& ed, platform::Input& in) {
+    if (frame == 0) ed.setMode(app::Mode::Play);
+    bool left = false, enter = false;
+    if (frame >= 2 && frame <= 3) target = centerOf(ed, "SpeedSlider", 0.9f);
+    if (frame == 2) left = true;
+    if (frame == 4) sliderOk = ed.hud().number("SpeedSlider").value_or(0) > 10.0;
+    if (frame >= 5 && frame <= 6) target = centerOf(ed, "AlwaysRun", 0.1f);
+    if (frame == 5) left = true;
+    if (frame == 7) {
+      checkOk = ed.hud().flag("AlwaysRun").value_or(false);
+      blockOk = ed.hud().wantsMouse();  // the mouse is over a part: the game must not take the click
+    }
+    if (frame >= 8 && frame <= 9) target = centerOf(ed, "NameInput");
+    if (frame == 8) left = true;
+    if (frame == 10) {
+      for (char32_t c : std::u32string(U"Rin")) in.addTypedChar(c);
+    }
+    if (frame == 11) enter = true;
+    if (frame == 13) typeOk = ed.hud().text("Greeting").value_or("") == "ようこそ、Rin さん";
+    if (frame >= 14 && frame <= 15) target = centerOf(ed, "HideButton");
+    if (frame == 14) left = true;
+    if (frame == 16) hideOk = !ed.hud().visible;
+    in.setMousePosition(target.x, target.y);
+    in.setMouseDown(MouseButton::Left, left);
+    in.setDown(Key::Enter, enter);
+  }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -187,7 +230,7 @@ int main(int argc, char** argv) {
   std::error_code ec;
   if (!opt.scene.empty()) {
     if (!editor.openScene(fs::absolute(opt.scene))) return 1;
-  } else if (!opt.newScene && !opt.demo && !opt.editDemo && fs::exists(mainScene, ec)) {
+  } else if (!opt.newScene && !opt.demo && !opt.editDemo && !opt.uiDemo && fs::exists(mainScene, ec)) {
     editor.openScene(mainScene);
   } else {
     editor.newScene();
@@ -204,6 +247,7 @@ int main(int argc, char** argv) {
 
   const float startYaw = editor.camera().yawDeg;
   EditDemo editDemo;
+  UiDemo uiDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -215,6 +259,7 @@ int main(int argc, char** argv) {
       in.setDown(Key::D, moving);
     }
     if (opt.editDemo) editDemo.step(frame, editor, in);
+    if (opt.uiDemo) uiDemo.step(frame, editor, in);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
@@ -278,6 +323,17 @@ int main(int argc, char** argv) {
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
     }
+  }
+  if (opt.uiDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("UI: dragging the slider changes the speed", uiDemo.sliderOk);
+    report("UI: clicking the check box ticks it", uiDemo.checkOk);
+    report("UI: the game does not take clicks on the UI", uiDemo.blockOk);
+    report("UI: typing a name and Enter greets", uiDemo.typeOk);
+    report("UI: the hide button hides the UI", uiDemo.hideOk);
   }
   if (!opt.exportDir.empty() && opt.selftest) {
     auto report = [&](const char* what, bool v) {

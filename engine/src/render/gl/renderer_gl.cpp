@@ -1,5 +1,6 @@
 // OpenGL 3.3 implementation of devibe::render::Renderer.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -67,6 +68,33 @@ void main() {
 }
 )";
 
+constexpr const char* kOverlayVertexSource = R"(#version 330 core
+layout(location = 0) in vec2 aPosition;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec4 aColor;
+uniform vec2 uScreen;
+out vec2 vUV;
+out vec4 vColor;
+void main() {
+  vUV = aUV;
+  vColor = aColor;
+  vec2 p = aPosition / uScreen * 2.0 - 1.0;
+  gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+}
+)";
+
+constexpr const char* kOverlayFragmentSource = R"(#version 330 core
+in vec2 vUV;
+in vec4 vColor;
+uniform sampler2D uTexture;
+uniform int uAlphaOnly;
+out vec4 fragColor;
+void main() {
+  vec4 t = texture(uTexture, vUV);
+  fragColor = uAlphaOnly == 1 ? vec4(vColor.rgb, vColor.a * t.r) : vColor * t;
+}
+)";
+
 GLuint compileShader(GLenum type, const char* source) {
   const GLuint shader = CreateShader(type);
   ShaderSource(shader, 1, &source, nullptr);
@@ -99,6 +127,11 @@ class OpenGLRenderer final : public Renderer {
     }
     if (!textures_.empty()) DeleteTextures(static_cast<GLsizei>(textures_.size()), textures_.data());
     if (program_) DeleteProgram(program_);
+    if (overlayProgram_) DeleteProgram(overlayProgram_);
+    if (overlayVbo_) DeleteBuffers(1, &overlayVbo_);
+    if (overlayIbo_) DeleteBuffers(1, &overlayIbo_);
+    if (overlayVao_) DeleteVertexArrays(1, &overlayVao_);
+    if (whiteTexture_) DeleteTextures(1, &whiteTexture_);
   }
 
   bool init(platform::Window& window) override {
@@ -137,7 +170,77 @@ class OpenGLRenderer final : public Renderer {
     uLit_ = GetUniformLocation(program_, "uLit");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
+
+    overlayProgram_ = linkProgram(kOverlayVertexSource, kOverlayFragmentSource);
+    if (!overlayProgram_) return false;
+    uScreen_ = GetUniformLocation(overlayProgram_, "uScreen");
+    uAlphaOnly_ = GetUniformLocation(overlayProgram_, "uAlphaOnly");
+    UseProgram(overlayProgram_);
+    Uniform1i(GetUniformLocation(overlayProgram_, "uTexture"), 0);
+    GenVertexArrays(1, &overlayVao_);
+    GenBuffers(1, &overlayVbo_);
+    GenBuffers(1, &overlayIbo_);
+    BindVertexArray(overlayVao_);
+    BindBuffer(kArrayBuffer, overlayVbo_);
+    BindBuffer(kElementArrayBuffer, overlayIbo_);
+    EnableVertexAttribArray(0);
+    VertexAttribPointer(0, 2, kFloat, kFalse, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, position)));
+    EnableVertexAttribArray(1);
+    VertexAttribPointer(1, 2, kFloat, kFalse, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, uv)));
+    EnableVertexAttribArray(2);
+    VertexAttribPointer(2, 4, kUnsignedByte, kTrue, sizeof(Vertex2D), reinterpret_cast<const void*>(offsetof(Vertex2D, color)));
+    BindVertexArray(0);
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    GenTextures(1, &whiteTexture_);
+    BindTexture(kTexture2D, whiteTexture_);
+    TexImage2D(kTexture2D, 0, static_cast<GLint>(kRGBA8), 1, 1, 0, kRGBA, kUnsignedByte, white);
+    TexParameteri(kTexture2D, kTextureMagFilter, static_cast<GLint>(kNearest));
+    TexParameteri(kTexture2D, kTextureMinFilter, static_cast<GLint>(kNearest));
     return true;
+  }
+
+  GLuint linkProgram(const char* vsSource, const char* fsSource) {
+    const GLuint vs = compileShader(kVertexShader, vsSource);
+    const GLuint fs = compileShader(kFragmentShader, fsSource);
+    if (!vs || !fs) return 0;
+    const GLuint program = CreateProgram();
+    AttachShader(program, vs);
+    AttachShader(program, fs);
+    LinkProgram(program);
+    DeleteShader(vs);
+    DeleteShader(fs);
+    GLint ok = 0;
+    GetProgramiv(program, kLinkStatus, &ok);
+    if (!ok) {
+      char log[2048] = {};
+      GetProgramInfoLog(program, sizeof(log), nullptr, log);
+      std::fprintf(stderr, "[Render] shader link error:\n%s\n", log);
+      DeleteProgram(program);
+      return 0;
+    }
+    return program;
+  }
+
+  void updateTexture(TextureHandle texture, int x, int y, int w, int h, const std::uint8_t* rgba) override {
+    if (!texture.valid() || texture.id > textures_.size() || w <= 0 || h <= 0) return;
+    BindTexture(kTexture2D, textures_[texture.id - 1]);
+    PixelStorei(kUnpackAlignment, 1);
+    TexSubImage2D(kTexture2D, 0, x, y, w, h, kRGBA, kUnsignedByte, rgba);
+    if (mipmapped_.size() >= texture.id && mipmapped_[texture.id - 1]) GenerateMipmap(kTexture2D);
+  }
+
+  void submitOverlay(const OverlayBatch& batch) override {
+    if (batch.vertices.empty() || batch.indices.empty()) return;
+    OverlayCommand c;
+    c.firstIndex = overlayIndices_.size();
+    c.indexCount = batch.indices.size();
+    c.texture = batch.texture;
+    c.clip = batch.clip;
+    c.alphaOnly = batch.alphaOnlyTexture;
+    const auto base = static_cast<std::uint32_t>(overlayVertices_.size());
+    overlayVertices_.insert(overlayVertices_.end(), batch.vertices.begin(), batch.vertices.end());
+    for (std::uint32_t i : batch.indices) overlayIndices_.push_back(base + i);
+    overlayCommands_.push_back(c);
   }
 
   const char* backendName() const override { return "OpenGL 3.3"; }
@@ -183,11 +286,17 @@ class OpenGLRenderer final : public Renderer {
     TexParameteri(kTexture2D, kTextureMinFilter,
                   static_cast<GLint>(desc.pixelated ? kNearestMipmapLinear : kLinearMipmapLinear));
     textures_.push_back(tex);
+    mipmapped_.push_back(true);
     return TextureHandle{static_cast<std::uint32_t>(textures_.size())};
   }
 
   void beginFrame(int width, int height, glm::vec4 clear) override {
     items_.clear();
+    overlayVertices_.clear();
+    overlayIndices_.clear();
+    overlayCommands_.clear();
+    frameWidth_ = width;
+    frameHeight_ = height;
     drawCalls_ = 0;
     clearColor_ = clear;
     Viewport(0, 0, width, height);
@@ -226,8 +335,43 @@ class OpenGLRenderer final : public Renderer {
       if (item.blend == BlendMode::Alpha) draw(item);
 
     DepthMask(kTrue);
+    drawOverlay();
     Disable(kBlend);
     BindVertexArray(0);
+  }
+
+  void drawOverlay() {
+    if (overlayCommands_.empty()) return;
+    Disable(kDepthTest);
+    Enable(kBlend);
+    BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+    UseProgram(overlayProgram_);
+    Uniform2fv(uScreen_, 1, glm::value_ptr(glm::vec2(frameWidth_, frameHeight_)));
+    BindVertexArray(overlayVao_);
+    BindBuffer(kArrayBuffer, overlayVbo_);
+    BufferData(kArrayBuffer, static_cast<GLsizeiptr>(overlayVertices_.size() * sizeof(Vertex2D)),
+               overlayVertices_.data(), kStreamDraw);
+    BindBuffer(kElementArrayBuffer, overlayIbo_);
+    BufferData(kElementArrayBuffer, static_cast<GLsizeiptr>(overlayIndices_.size() * 4), overlayIndices_.data(),
+               kStreamDraw);
+    Enable(kScissorTest);
+    for (const OverlayCommand& c : overlayCommands_) {
+      const GLuint tex = (c.texture.valid() && c.texture.id <= textures_.size()) ? textures_[c.texture.id - 1]
+                                                                                   : whiteTexture_;
+      BindTexture(kTexture2D, tex);
+      Uniform1i(uAlphaOnly_, c.alphaOnly ? 1 : 0);
+      const float x0 = std::max(0.0f, c.clip.x), y0 = std::max(0.0f, c.clip.y);
+      const float x1 = std::min(static_cast<float>(frameWidth_), c.clip.x + c.clip.w);
+      const float y1 = std::min(static_cast<float>(frameHeight_), c.clip.y + c.clip.h);
+      if (x1 <= x0 || y1 <= y0) continue;
+      Scissor(static_cast<GLint>(x0), static_cast<GLint>(frameHeight_ - y1), static_cast<GLsizei>(x1 - x0),
+              static_cast<GLsizei>(y1 - y0));
+      DrawElements(kTriangles, static_cast<GLsizei>(c.indexCount), kUnsignedInt,
+                   reinterpret_cast<const void*>(c.firstIndex * 4));
+      ++drawCalls_;
+    }
+    Disable(kScissorTest);
+    Enable(kDepthTest);
   }
 
   std::vector<std::uint8_t> readPixels(int width, int height) override {
@@ -273,6 +417,19 @@ class OpenGLRenderer final : public Renderer {
   std::vector<GLMesh> meshes_;
   std::vector<GLuint> textures_;
   std::vector<DrawItem> items_;
+  std::vector<bool> mipmapped_;
+  struct OverlayCommand {
+    std::size_t firstIndex = 0, indexCount = 0;
+    TextureHandle texture;
+    Rect clip;
+    bool alphaOnly = false;
+  };
+  GLuint overlayProgram_ = 0, overlayVao_ = 0, overlayVbo_ = 0, overlayIbo_ = 0, whiteTexture_ = 0;
+  GLint uScreen_ = -1, uAlphaOnly_ = -1;
+  std::vector<Vertex2D> overlayVertices_;
+  std::vector<std::uint32_t> overlayIndices_;
+  std::vector<OverlayCommand> overlayCommands_;
+  int frameWidth_ = 1, frameHeight_ = 1;
   glm::mat4 viewProjection_{1.0f};
   glm::vec4 clearColor_{0.0f};
   std::uint32_t drawCalls_ = 0;

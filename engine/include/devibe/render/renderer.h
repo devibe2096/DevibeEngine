@@ -60,6 +60,28 @@ struct DrawItem {
   bool lit = false;
 };
 
+// ---- 2D overlay (screen space) ----
+// Drawn after the whole 3D scene, on top of it, in window pixels: (0,0) = top left.
+// This is what the UI layer (devibe/canvas) uses, like Godot's CanvasLayer.
+
+struct Vertex2D {
+  glm::vec2 position;  // pixels
+  glm::vec2 uv;
+  std::uint32_t color;  // RGBA8, R in the lowest byte
+};
+
+struct Rect {
+  float x = 0, y = 0, w = 0, h = 0;
+};
+
+struct OverlayBatch {
+  std::span<const Vertex2D> vertices;
+  std::span<const std::uint32_t> indices;  // into vertices
+  TextureHandle texture;                   // invalid = plain white (solid colors)
+  Rect clip{0, 0, 1e9f, 1e9f};             // pixels outside are not drawn
+  bool alphaOnlyTexture = false;           // texture is a font atlas: use its red channel as alpha
+};
+
 class Renderer {
  public:
   virtual ~Renderer() = default;
@@ -70,11 +92,15 @@ class Renderer {
   virtual MeshHandle createMesh(std::span<const Vertex> vertices,
                                 std::span<const std::uint32_t> indices) = 0;
   virtual TextureHandle createTexture(const TextureDesc& desc) = 0;
+  // Replace part of a texture (rows top to bottom, w*h*4 bytes). Used for font glyphs.
+  virtual void updateTexture(TextureHandle texture, int x, int y, int w, int h, const std::uint8_t* rgba) = 0;
 
   // One frame: beginFrame -> setViewProjection -> submit... -> endFrame
   virtual void beginFrame(int framebufferWidth, int framebufferHeight, glm::vec4 clearColor) = 0;
   virtual void setViewProjection(const glm::mat4& viewProjection) = 0;
   virtual void submit(const DrawItem& item) = 0;
+  // 2D on top of the 3D scene, in submit order. Data is copied.
+  virtual void submitOverlay(const OverlayBatch& batch) = 0;
   virtual void endFrame() = 0;
 
   // Reads the current frame back (RGBA, rows top to bottom). Used for screenshots and tests.

@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace devibe::platform {
 
@@ -9,7 +10,8 @@ enum class Key : std::uint8_t {
   W, A, S, D,
   Up, Down, Left, Right,
   Q, E, R, F, Z, Y,
-  LeftShift, LeftCtrl, Space, Escape, Tab, Delete, F1, F2,
+  LeftShift, LeftCtrl, Space, Escape, Tab, Delete, F1, F2, F3,
+  Backspace, Enter,
   Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
   Count
 };
@@ -31,13 +33,17 @@ class Input {
   float mouseY() const { return mouseY_; }
   float windowWidth() const { return windowW_; }
   float windowHeight() const { return windowH_; }
+  // Characters typed this frame (already composed by the OS / IME), for text fields.
+  const std::u32string& typedText() const { return typed_; }
 
   // Called by the window each frame (and by demos/tests to simulate keys).
   void nextFrame() {
     previous_ = current_;
     mousePrev_ = mouse_;
     scrollY_ = 0.0f;
+    typed_.clear();
   }
+  void addTypedChar(char32_t c) { typed_ += c; }
   void setDown(Key k, bool isDown) { current_[idx(k)] = isDown; }
   void setMouseDown(MouseButton b, bool isDown) { mouse_[midx(b)] = isDown; }
   void setMousePosition(float x, float y) {
@@ -61,6 +67,7 @@ class Input {
   std::array<bool, kMouseCount> mouse_{};
   std::array<bool, kMouseCount> mousePrev_{};
   float scrollY_ = 0.0f;
+  std::u32string typed_;
   float mouseX_ = 0.0f, mouseY_ = 0.0f;
   float windowW_ = 1.0f, windowH_ = 1.0f;
 };

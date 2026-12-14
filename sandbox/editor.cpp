@@ -71,6 +71,64 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   assets_ = scene::createSceneAssets(renderer_);
   scene::createGround(reg_, assets_);
   code_.setRoot(root_);
+  // game UI: parts from Canvas Conductor's format (+ game/ui/components/*.json if present)
+  std::error_code ec;
+  if (fs::exists(root_ / "game" / "ui" / "components", ec)) uiCatalog_.loadDirectory(toUtf8(root_ / "game" / "ui" / "components"));
+  if (!uiFont_.loadSystemFont()) std::fprintf(stderr, "[UI] no system font found; UI text will be empty\n");
+  uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(root_ / "game"));
+  reloadHud();
+}
+
+bool Editor::reloadHud() {
+  std::string error;
+  if (!hud_.loadFile(toUtf8(root_ / "game" / "ui" / "hud.ui.json"), &error)) {
+    std::fprintf(stderr, "[UI] %s\n", error.c_str());
+    return false;
+  }
+  return true;
+}
+
+void Editor::updateHud() {
+  platform::Input& in = window_.input();
+  const glm::vec2 fb{static_cast<float>(window_.framebufferWidth()), static_cast<float>(window_.framebufferHeight())};
+  const glm::vec2 win{std::max(1.0f, in.windowWidth()), std::max(1.0f, in.windowHeight())};
+  const glm::vec2 ratio = fb / win;  // window points -> framebuffer pixels (differs on HiDPI screens)
+  hud_.layout(fb, uiCatalog_, &uiFont_);
+  canvas::UiInput ui;
+  const ImGuiIO& io = ImGui::GetIO();
+  if (!io.WantCaptureMouse) {
+    ui.mouse = glm::vec2{in.mouseX(), in.mouseY()} * ratio;
+    ui.mouseDown = in.mouseDown(MouseButton::Left);
+    ui.mousePressed = in.mousePressed(MouseButton::Left);
+    ui.mouseReleased = in.mouseReleased(MouseButton::Left);
+    ui.wheel = in.scrollY();
+  } else {
+    ui.mouseReleased = in.mouseReleased(MouseButton::Left);
+  }
+  ui.typed = in.typedText();
+  ui.backspace = in.pressed(Key::Backspace);
+  ui.enter = in.pressed(Key::Enter);
+  ui.escape = in.pressed(Key::Escape);
+  for (const canvas::UiEvent& e : hud_.update(ui, uiCatalog_)) {
+    if (e.name == "SpeedSlider") {
+      playSpeed_ = static_cast<float>(hud_.number("SpeedSlider").value_or(playSpeed_));
+      hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
+    } else if (e.name == "AlwaysRun") {
+      alwaysRun_ = hud_.flag("AlwaysRun").value_or(false);
+    } else if (e.name == "ResetButton") {
+      const ecs::Entity player = scene::findPlayer(reg_);
+      for (const auto& o : playSnapshot_) {
+        if (o.kind == PrefabKind::Player) reg_.get<scene::Transform>(player).position = o.position;
+      }
+      setStatus("はじめの場所に戻りました");
+    } else if (e.name == "HideButton") {
+      hud_.visible = false;
+      setStatus("ゲームの UI を隠しました（F3 で出す）");
+    } else if (e.name == "NameInput" && e.kind == canvas::UiEvent::Kind::Pressed) {
+      const std::string name = hud_.text("NameInput").value_or("");
+      hud_.set("Greeting", "text", name.empty() ? std::string() : "ようこそ、" + name + " さん");
+    }
+  }
 }
 
 // ---------------------------------------------------------------- scenes
@@ -339,6 +397,10 @@ void Editor::setMode(Mode mode) {
     playSnapshot_ = scene::collectObjects(reg_);
     ghost_.reset();
     dragging_ = false;
+    playSpeed_ = settings_.playerSpeed;
+    hud_.visible = true;
+    hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
+    hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
     // back to editing: everything returns to where it was placed
     const bool wasDirty = dirty_;
@@ -377,7 +439,7 @@ void Editor::update(float dt) {
   const bool ctrl = in.down(Key::LeftCtrl);
 
   if (!typing) {
-    if (in.pressed(Key::Tab)) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
+    if (in.pressed(Key::Tab) && !hud_.wantsKeyboard()) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
     if (in.pressed(Key::F1)) showPanels_ = !showPanels_;
     if (in.pressed(Key::F2)) showCodeViewer(!showCode_);
     if (ctrl && in.pressed(Key::S)) {
@@ -389,12 +451,17 @@ void Editor::update(float dt) {
   // the player's speed comes from the scene settings
   const ecs::Entity player = scene::findPlayer(reg_);
   if (auto* pc = reg_.tryGet<scene::PlayerControl>(player)) {
-    pc->speed = settings_.playerSpeed;
+    pc->speed = mode_ == Mode::Play ? playSpeed_ : settings_.playerSpeed;
     pc->runMultiplier = settings_.playerRunMultiplier;
   }
 
-  if (mode_ == Mode::Play) updatePlay(dt);
-  else updateEdit(dt);
+  if (in.pressed(Key::F3) && mode_ == Mode::Play) hud_.visible = !hud_.visible;
+  if (mode_ == Mode::Play) {
+    updateHud();
+    updatePlay(dt);
+  } else {
+    updateEdit(dt);
+  }
 
   scene::syncSceneObjects(reg_, mode_ == Mode::Edit ? selected_ : ecs::kNullEntity, time_);
 }
@@ -416,18 +483,19 @@ void Editor::updateCameraControls(float dt, bool allowKeys, bool allowMouse) {
 void Editor::updatePlay(float dt) {
   platform::Input& in = window_.input();
   const ImGuiIO& io = ImGui::GetIO();
-  const bool keys = !io.WantTextInput;
+  const bool typingInHud = hud_.wantsKeyboard() || in.pressed(Key::Enter);
+  const bool keys = !io.WantTextInput && !typingInHud;
   if (keys && in.pressed(Key::Escape)) {
     setMode(Mode::Edit);
     return;
   }
-  updateCameraControls(dt, keys, !io.WantCaptureMouse);
+  updateCameraControls(dt, keys, !io.WantCaptureMouse && !hud_.wantsMouse());
 
   scene::MoveInput move;
   if (keys) {
     move.axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up), in.down(Key::S) || in.down(Key::Down),
                                         in.down(Key::A) || in.down(Key::Left), in.down(Key::D) || in.down(Key::Right));
-    move.run = in.down(Key::LeftShift);
+    move.run = in.down(Key::LeftShift) != alwaysRun_;
   }
   scene::playerControlSystem(reg_, move, camera_.yawDeg);
   scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
@@ -566,6 +634,10 @@ void Editor::render() {
     scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
+  if (mode_ == Mode::Play) {
+    hud_.layout(glm::vec2{static_cast<float>(fbw), static_cast<float>(fbh)}, uiCatalog_, &uiFont_);
+    uiRenderer_->draw({&hud_}, uiCatalog_, uiFont_);
+  }
   renderer_.endFrame();
 }
 
@@ -583,6 +655,25 @@ void Editor::drawUi() {
 }
 
 void Editor::drawToolPanel(bool ja) {
+  if (mode_ == Mode::Play) {
+    // While playing, the game's own UI owns the top of the screen: keep the editor small, bottom left.
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + 10, vp->WorkPos.y + vp->WorkSize.y - 40}, ImGuiCond_Always, ImVec2{0, 1});
+    ImGui::Begin("##playbar", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoSavedSettings);
+    if (ImGui::Button(T(ja, "編集に戻る (Tab)", "Back to edit (Tab)"))) setMode(Mode::Edit);
+    ImGui::SameLine();
+    if (ImGui::Button(hud_.visible ? T(ja, "ゲーム UI を隠す (F3)", "Hide game UI (F3)")
+                                   : T(ja, "ゲーム UI を出す (F3)", "Show game UI (F3)")))
+      hud_.visible = !hud_.visible;
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "UI を読み直す", "Reload UI"))) {
+      if (reloadHud()) setStatus("game/ui/hud.ui.json を読み直しました");
+    }
+    ImGui::End();
+    return;
+  }
   ImGui::SetNextWindowPos(ImVec2{10, 10}, ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSizeConstraints(ImVec2{290, 0}, ImVec2{290, 10000});
   ImGui::Begin(T(ja, "道具###tools", "Tools###tools"), nullptr,

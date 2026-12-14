@@ -41,6 +41,8 @@ inline constexpr GLenum kFloat = 0x1406;
 inline constexpr GLenum kArrayBuffer = 0x8892;
 inline constexpr GLenum kElementArrayBuffer = 0x8893;
 inline constexpr GLenum kStaticDraw = 0x88E4;
+inline constexpr GLenum kStreamDraw = 0x88E0;
+inline constexpr GLenum kScissorTest = 0x0C11;
 inline constexpr GLenum kVertexShader = 0x8B31;
 inline constexpr GLenum kFragmentShader = 0x8B30;
 inline constexpr GLenum kCompileStatus = 0x8B81;
@@ -114,7 +116,9 @@ inline constexpr GLenum kRendererString = 0x1F01;
   X(void, Uniform2fv, GLint, GLsizei, const GLfloat*)                                           \
   X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat)                                          \
   X(void, Uniform1i, GLint, GLint)                                                              \
-  X(void, Uniform1f, GLint, GLfloat)
+  X(void, Uniform1f, GLint, GLfloat)                                                            \
+  X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) \
+  X(void, Scissor, GLint, GLint, GLsizei, GLsizei)
 
 #define DEVIBE_GL_DECLARE(ret, name, ...)                    \
   using PFN_##name = ret(DEVIBE_GLAPI*)(__VA_ARGS__);        \

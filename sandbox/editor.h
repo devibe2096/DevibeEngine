@@ -3,11 +3,14 @@
 // save and load scenes, and switch to Play to walk around.
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "code_viewer.h"
+#include "devibe/canvas/canvas.h"
+#include "devibe/canvas/font.h"
 #include "devibe/core/ecs.h"
 #include "devibe/scene/camera.h"
 #include "devibe/scene/scene_data.h"
@@ -43,6 +46,10 @@ class Editor {
   // Reads back a .gltf / .csv (objects, undoable) or parameters .json (numbers).
   bool importFromFile(const std::filesystem::path& path);
   std::filesystem::path exportDir() const;
+
+  // The game's UI layer (drawn over the game in Play mode). Test hooks too.
+  canvas::CanvasLayer& hud() { return hud_; }
+  bool reloadHud();
 
   void update(float dt);  // input and simulation
   void render();          // the 3D view
@@ -127,6 +134,15 @@ class Editor {
   float statusTime_ = 0.0f;
   float time_ = 0.0f;
   CodeViewer code_;
+
+  // game UI layer
+  canvas::ComponentCatalog uiCatalog_;
+  canvas::FontAtlas uiFont_;
+  canvas::CanvasLayer hud_;
+  std::unique_ptr<canvas::CanvasRenderer> uiRenderer_;
+  float playSpeed_ = 5.0f;
+  bool alwaysRun_ = false;
+  void updateHud();
 };
 
 }  // namespace devibe::app

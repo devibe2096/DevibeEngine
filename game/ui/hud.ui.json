@@ -1,0 +1,49 @@
+{
+  "format": "devibe-ui",
+  "version": 1,
+  "designSize": [1280, 720],
+  "root": {
+    "type": "Panel",
+    "name": "HUD",
+    "props": { "background": "#00000000" },
+    "children": [
+      {
+        "type": "HBox",
+        "name": "TopBar",
+        "props": { "gap": 12 },
+        "children": [
+          {
+            "type": "Panel",
+            "name": "TitlePanel",
+            "props": { "background": "#14141cd0" },
+            "children": [
+              { "type": "Label", "name": "Title", "props": { "text": "Devibe Engine", "color": "#ffffff" }, "children": [] },
+              { "type": "Label", "name": "Hint", "props": { "text": "WASD・矢印で歩く / Shift で走る / Tab で編集へ", "color": "#c8c8d4" }, "children": [] },
+              { "type": "TextInput", "name": "NameInput", "props": { "text": "", "placeholder": "名前を入れて Enter" }, "children": [] },
+              { "type": "Label", "name": "Greeting", "props": { "text": "", "color": "#ffd866" }, "children": [] }
+            ]
+          },
+          {
+            "type": "Panel",
+            "name": "SettingsPanel",
+            "props": { "background": "#14141cd0" },
+            "children": [
+              { "type": "Label", "name": "SpeedLabel", "props": { "text": "歩く速さ", "color": "#ffffff" }, "children": [] },
+              { "type": "Slider", "name": "SpeedSlider", "props": { "value": 5, "min": 1, "max": 12 }, "children": [] },
+              { "type": "CheckBox", "name": "AlwaysRun", "props": { "text": "いつも走る", "checked": false }, "children": [] },
+              {
+                "type": "HBox",
+                "name": "Buttons",
+                "props": { "gap": 8 },
+                "children": [
+                  { "type": "Button", "name": "ResetButton", "props": { "text": "はじめの場所へ" }, "children": [] },
+                  { "type": "Button", "name": "HideButton", "props": { "text": "UI を隠す (F3)" }, "children": [] }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
