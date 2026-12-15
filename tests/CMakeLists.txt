@@ -1,5 +1,5 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene interchange canvas input project panels)
+foreach(name ecs movement camera scene interchange canvas input project panels nodes)
   add_executable(test_${name} test_${name}.cpp)
   target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})

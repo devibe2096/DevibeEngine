@@ -23,10 +23,13 @@ add_library(devibe_core STATIC
   src/scene/carry.cpp
   src/scene/post_volume.cpp
   src/scene/lights.cpp
-  src/render/post_process.cpp)
+  src/render/post_process.cpp
+  src/nodes/class_db.cpp
+  src/nodes/node.cpp
+  src/nodes/transform.cpp)
 target_include_directories(devibe_core PUBLIC include)
 target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb nlohmann_json::nlohmann_json)
-target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS)
+target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS GLM_ENABLE_EXPERIMENTAL)
 devibe_set_warnings(devibe_core)
 
 # devibe_runtime: window, keyboard, rendering backend, editor UI.
