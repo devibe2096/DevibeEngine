@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "devibe/core/image_io.h"
@@ -241,6 +243,9 @@ int main(int argc, char** argv) {
     run = runHidden(installed / "uninstall.exe", {"/S", "/TEST", "/WAIT"}, work, 120.0);
     check(run.started && run.exitCode == 0, "uninstall.exe /S runs");
     check(!fs::exists(installed / "MyGame.exe") && !fs::exists(installed / "data"), "uninstalling removes the game's files");
+    // uninstall.exe cannot delete itself while it runs: it and the empty folder go a few seconds later
+    for (int i = 0; i < 100 && fs::exists(installed, ec); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(!fs::exists(installed), "a few seconds later the folder itself is gone too");
   }
 
   // ---- exporting again replaces the first export; a folder we did not make is never emptied ----

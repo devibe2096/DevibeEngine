@@ -13,8 +13,9 @@
 //     /D=folder   where to install
 //     /TEST       no shortcuts and no entry in Windows' list of apps (the engine's own tests)
 //   uninstall.exe [/S] [/WAIT]
-//     /WAIT       come back only when everything is removed (otherwise a copy in the temp folder
-//                 finishes the job, because a running program cannot delete itself)
+//     /WAIT       come back only when the game's files, shortcuts and list entry are removed.
+//                 (A copy in the temp folder does the work, because a running program cannot
+//                 delete itself; uninstall.exe and the then empty folder go a few seconds later.)
 //
 // Needs only Windows: static C runtime, no engine code. stb_image (public domain / MIT) unpacks.
 #define _CRT_SECURE_NO_WARNINGS
@@ -582,7 +583,9 @@ int cleanup(const Options& opt) {
   if (!readRecord(dir, r)) return 1;
   removeInstalledFiles(dir, r.files);
   DeleteFileW((dir + L"\\uninstall.dat").c_str());
-  for (int tries = 0; tries < 50; ++tries) {  // the uninstall.exe that started us may still be closing
+  // the uninstall.exe that started us is closing (with /WAIT it stays open until we are done:
+  // then it is left to the last step below)
+  for (int tries = 0; !opt.wait && tries < 30; ++tries) {
     if (DeleteFileW((dir + L"\\uninstall.exe").c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) break;
     Sleep(100);
   }
@@ -592,8 +595,11 @@ int cleanup(const Options& opt) {
   say(L"uninstalled: " + r.name);
   if (!opt.silent)
     MessageBoxW(nullptr, (r.name + T(L" をアンインストールしました。", L" was uninstalled.")).c_str(), r.name.c_str(), MB_OK | MB_ICONINFORMATION);
-  // and this copy removes itself a moment after it ends
-  startProcess(L"cmd.exe /c ping -n 3 127.0.0.1 >nul & del /f /q \"" + ownPath() + L"\"", true);
+  // The last step, a moment after both programs have ended: whatever could not be deleted while
+  // they ran. uninstall.exe, the folder (only if it is empty by then) and this copy itself.
+  startProcess(L"cmd.exe /s /c \"ping -n 3 127.0.0.1 >nul & del /f /q \"" + dir + L"\\uninstall.exe\" 2>nul & rmdir \"" + dir +
+                   L"\" 2>nul & del /f /q \"" + ownPath() + L"\"\"",
+               true);
   return 0;
 }
 
@@ -617,7 +623,7 @@ int uninstall(const Options& opt) {
   const std::wstring copy = std::wstring(temp) + L"devibe_uninstall_" + std::to_wstring(GetCurrentProcessId()) + L".exe";
   if (!CopyFileW(self.c_str(), copy.c_str(), FALSE)) return 1;
   HANDLE child = nullptr;
-  const std::wstring cmd = L"\"" + copy + L"\" \"/CLEANUP=" + dir + L"\"" + (opt.silent ? L" /S" : L"");
+  const std::wstring cmd = L"\"" + copy + L"\" \"/CLEANUP=" + dir + L"\"" + (opt.silent ? L" /S" : L"") + (opt.wait ? L" /WAIT" : L"");
   if (!startProcess(cmd, false, &child)) return 1;
   DWORD code = 0;
   if (opt.wait) {
