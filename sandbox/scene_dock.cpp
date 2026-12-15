@@ -1,0 +1,390 @@
+// The scene dock (Godot's "Scene" panel): the node tree of the open scene.
+//
+// - click: select (the inspector shows it, the 3D view shows its handles)
+// - double click: look at it in the 3D view
+// - drag a node onto another: it becomes that node's child (its place in the world stays)
+// - right click: add child / rename / duplicate / copy / paste / up / down / out of the parent / hide / delete
+// - "+ ノードを追加": the list of node classes (ClassDB), as a tree like Godot's "Create New Node"
+//
+// Groups and markers (3D nodes that are not objects) are drawn as small diamonds in the 3D view,
+// so they can be clicked there too.
+
+#include <algorithm>
+#include <cstring>
+#include <functional>
+
+#include <imgui.h>
+
+#include "devibe/nodes/transform.h"
+#include "devibe/platform/window.h"
+#include "devibe/scene/components.h"
+#include "devibe/scene/picking.h"
+#include "editor.h"
+
+namespace devibe::app {
+
+namespace {
+const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
+
+std::string classLabel(bool ja, const std::string& type) {
+  const nodes::ClassInfo* c = nodes::ClassDB::instance().find(type);
+  if (!c) return type + (ja ? "（知らない種類）" : " (unknown)");
+  return ja && !c->labelJa.empty() ? c->labelJa : c->name;
+}
+
+constexpr const char* kDragPayload = "DEVIBE_NODE";
+}  // namespace
+
+// ---------------------------------------------------------------- 3D view: diamonds for non-object nodes
+
+glm::vec2 Editor::projectToScreen(glm::vec3 world, bool* inFront) const {
+  const platform::Input& in = window_.input();
+  const glm::vec2 size{in.windowWidth(), in.windowHeight()};
+  const float aspect = size.y > 0.0f ? size.x / size.y : 1.0f;
+  const glm::vec4 clip = camera_.projection(aspect) * camera_.view() * glm::vec4(world, 1.0f);
+  if (inFront) *inFront = clip.w > 1e-4f;
+  if (std::abs(clip.w) < 1e-6f) return glm::vec2{-1e6f};
+  const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+  return {(ndc.x * 0.5f + 0.5f) * size.x, (0.5f - ndc.y * 0.5f) * size.y};
+}
+
+namespace {
+bool isMarkerNode(const nodes::Node& n, const scene::NodeWorld& world) {
+  return n.parent() && n.family() == nodes::Family::Spatial3D && world.entityOf(n.id()) == ecs::kNullEntity &&
+         !scene::isWorldClass(n.type()) && nodes::isVisibleInTree(n);
+}
+}  // namespace
+
+void Editor::drawNodeMarkers() {
+  ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  const ImVec4 view = gameViewRect();
+  for (const nodes::Node* n : tree_.all()) {
+    if (!isMarkerNode(*n, world_)) continue;
+    bool front = false;
+    const glm::vec2 p = projectToScreen(nodes::globalPosition3D(*n), &front);
+    if (!front || p.x < view.x || p.y < view.y || p.x > view.x + view.z || p.y > view.y + view.w) continue;
+    const bool sel = n->id() == selNode_;
+    const float r = sel ? 8.0f : 6.0f;
+    const ImU32 col = sel ? IM_COL32(255, 220, 60, 255) : IM_COL32(240, 150, 60, 230);
+    const ImVec2 c{p.x, p.y};
+    dl->AddQuadFilled({c.x, c.y - r}, {c.x + r, c.y}, {c.x, c.y + r}, {c.x - r, c.y}, IM_COL32(0, 0, 0, 120));
+    dl->AddQuad({c.x, c.y - r}, {c.x + r, c.y}, {c.x, c.y + r}, {c.x - r, c.y}, col, 2.0f);
+    if (sel) dl->AddText({c.x + r + 4, c.y - 8}, col, n->name().c_str());
+  }
+}
+
+nodes::NodeId Editor::pickNodeMarker(glm::vec2 mouse) const {
+  nodes::NodeId best = nodes::kNoNode;
+  float bestD = 10.0f;  // pixels
+  for (const nodes::Node* n : tree_.all()) {
+    if (!isMarkerNode(*n, world_)) continue;
+    bool front = false;
+    const glm::vec2 p = projectToScreen(nodes::globalPosition3D(*n), &front);
+    const float d = glm::distance(p, mouse);
+    if (front && d < bestD) {
+      bestD = d;
+      best = n->id();
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- new nodes
+
+void Editor::initNewNode(nodes::Node& n) {
+  // in front of the camera, on what is there (like dropping it into the view)
+  glm::vec3 spot = camera_.target;
+  const float grid = settings_.gridSnap ? settings_.gridSize : 0.0f;
+  spot.x = scene::snapToGrid(spot.x, grid);
+  spot.z = scene::snapToGrid(spot.z, grid);
+  spot.y = scene::surfaceHeightAt(reg_, {spot.x, spot.z});
+  if (auto d = scene::objectOfNode(n)) {
+    scene::ObjectData o = scene::makeDefaultObject(d->kind, spot);
+    if (d->kind == scene::PrefabKind::PostVolume) o.volume = scene::PostVolume{};
+    scene::writeObjectToNode(n, o);
+  } else if (n.family() == nodes::Family::Spatial3D) {
+    nodes::setGlobalPosition3D(n, spot);
+  }
+  if (initNodeHook_) initNodeHook_(n);  // modules (2D, UI) place their nodes
+}
+
+// ---------------------------------------------------------------- the dock
+
+void Editor::drawSceneDock(bool ja) {
+  if (!ImGui::Begin(T(ja, "シーン###outliner", "Scene###outliner"), nullptr, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();
+    return;
+  }
+  if (ImGui::Button(T(ja, "+ ノードを追加", "+ Add node"))) {
+    addNodePopup_ = true;
+  }
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s", T(ja, "選んでいるノードの子として足します（Ctrl+A）", "Adds a child of the selected node (Ctrl+A)"));
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(-1);
+  ImGui::InputTextWithHint("##filter", T(ja, "名前で絞り込む", "Filter"), outlinerFilter_, sizeof(outlinerFilter_));
+  const std::string filter = outlinerFilter_;
+
+  bool changed = false;  // a finished edit: one undo step
+  nodes::NodeId toDelete = nodes::kNoNode, toDuplicate = nodes::kNoNode;
+
+  auto keepPlaceReparent = [&](nodes::Node& n, nodes::NodeId parent, int index) {
+    const glm::mat4 world3 = nodes::globalTransform3D(n);
+    const glm::vec2 world2 = nodes::globalPosition2D(n);
+    if (!tree_.reparent(n.id(), parent, index)) return false;
+    if (n.family() == nodes::Family::Spatial3D) nodes::setGlobalTransform3D(n, world3);
+    if (n.isA("Node2D")) nodes::setGlobalPosition2D(n, world2);
+    return true;
+  };
+
+  auto contextMenu = [&](nodes::Node& n) {
+    if (!ImGui::BeginPopupContextItem("##ctx")) return;
+    selectNode(n.id());
+    if (ImGui::MenuItem(T(ja, "子ノードを追加", "Add child node"))) addNodePopup_ = true;
+    if (ImGui::MenuItem(T(ja, "名前を変える", "Rename"))) {
+      renaming_ = n.id();
+      std::snprintf(renameBuf_, sizeof(renameBuf_), "%s", n.name().c_str());
+    }
+    const bool isRoot = n.parent() == nullptr;
+    if (ImGui::MenuItem(T(ja, "複製", "Duplicate"), "Ctrl+D", false, !isRoot)) toDuplicate = n.id();
+    if (ImGui::MenuItem(T(ja, "コピー", "Copy"), nullptr, false, !isRoot)) nodeClipboard_ = tree_.branchToJson(n.id());
+    if (ImGui::MenuItem(T(ja, "貼り付け（子として）", "Paste as child"), nullptr, false, !nodeClipboard_.empty())) {
+      if (nodes::Node* p = tree_.pasteBranch(nodeClipboard_, &n)) {
+        // pasted objects keep their place; a second player becomes a paper person
+        for (nodes::Node* d : tree_.all())
+          if ((d == p || p->isAncestorOf(*d)) && scene::isPlayerNode(*d)) tree_.changeType(d->id(), "Sprite3D");
+        selectNode(p->id());
+        changed = true;
+      }
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem(T(ja, "上へ", "Move up"), nullptr, false, !isRoot && n.indexInParent() > 0)) {
+      tree_.moveTo(n.id(), n.indexInParent() - 1);
+      changed = true;
+    }
+    if (ImGui::MenuItem(T(ja, "下へ", "Move down"), nullptr, false,
+                        !isRoot && n.indexInParent() + 1 < static_cast<int>(n.parent()->childCount()))) {
+      tree_.moveTo(n.id(), n.indexInParent() + 1);
+      changed = true;
+    }
+    if (ImGui::MenuItem(T(ja, "親の外へ出す", "Move out of parent"), nullptr, false, !isRoot && n.parent()->parent())) {
+      nodes::Node* gp = n.parent()->parent();
+      changed |= keepPlaceReparent(n, gp->id(), n.parent()->indexInParent() + 1);
+    }
+    const nodes::PropertyInfo* vis = nodes::ClassDB::instance().property(n.type(), "visible");
+    if (vis && ImGui::MenuItem(n.getBool("visible") ? T(ja, "隠す", "Hide") : T(ja, "表示する", "Show"))) {
+      n.set("visible", !n.getBool("visible"));
+      changed = true;
+    }
+    if (isRoot && ImGui::BeginMenu(T(ja, "根の種類を変える", "Change root type"))) {
+      for (const char* t : {"Node3D", "Node2D", "Control", "Node"}) {
+        if (!nodes::ClassDB::instance().exists(t)) continue;
+        if (ImGui::MenuItem(classLabel(ja, t).c_str(), t, n.type() == t)) {
+          tree_.changeType(n.id(), t);
+          changed = true;
+        }
+      }
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem(T(ja, "削除", "Delete"), "Del", false, !isRoot)) toDelete = n.id();
+    ImGui::EndPopup();
+  };
+
+  auto rowLabel = [&](nodes::Node& n) {
+    if (renaming_ == n.id()) {
+      ImGui::SetNextItemWidth(-1);
+      if (ImGui::IsWindowAppearing() || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
+      if (ImGui::InputText("##rename", renameBuf_, sizeof(renameBuf_),
+                           ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
+        if (renameBuf_[0] && tree_.rename(n.id(), renameBuf_)) changed = true;
+        renaming_ = nodes::kNoNode;
+      } else if (ImGui::IsItemDeactivated()) {
+        renaming_ = nodes::kNoNode;
+      }
+      return;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s%s", classLabel(ja, n.type()).c_str(),
+                        nodes::isVisibleInTree(n) ? "" : T(ja, "  （隠れている）", "  (hidden)"));
+  };
+
+  auto clickAndDrag = [&](nodes::Node& n) {
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+      selectNode(n.id());
+      tool_ = Tool::Select;
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) focusSelection();
+    }
+    if (n.parent() && ImGui::BeginDragDropSource()) {
+      const nodes::NodeId id = n.id();
+      ImGui::SetDragDropPayload(kDragPayload, &id, sizeof(id));
+      ImGui::Text("%s", n.name().c_str());
+      ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+      if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(kDragPayload)) {
+        nodes::NodeId moved = 0;
+        std::memcpy(&moved, pl->Data, sizeof(moved));
+        if (nodes::Node* m = tree_.find(moved)) {
+          if (keepPlaceReparent(*m, n.id(), -1)) {
+            setStatus(m->name() + " を " + n.name() + " の子にしました");
+            changed = true;
+          }
+        }
+      }
+      ImGui::EndDragDropTarget();
+    }
+  };
+
+  ImGui::BeginChild("##tree");
+  if (!filter.empty()) {
+    // flat list of the matches, with where they are
+    for (nodes::Node* n : tree_.all()) {
+      if (n->name().find(filter) == std::string::npos && n->type().find(filter) == std::string::npos) continue;
+      ImGui::PushID(static_cast<int>(n->id()));
+      ImGui::Selectable(n->path().c_str(), n->id() == selNode_);
+      clickAndDrag(*n);
+      contextMenu(*n);
+      ImGui::PopID();
+    }
+  } else {
+    std::function<void(nodes::Node&)> row = [&](nodes::Node& n) {
+      ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
+                                 ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
+      if (n.childCount() == 0) flags |= ImGuiTreeNodeFlags_Leaf;
+      if (n.id() == selNode_) flags |= ImGuiTreeNodeFlags_Selected;
+      ImGui::PushID(static_cast<int>(n.id()));
+      if (scrollToNode_ == n.id()) {
+        ImGui::SetScrollHereY(0.4f);
+        scrollToNode_ = nodes::kNoNode;
+      }
+      // open the way down to the selected node
+      if (selNode_ && n.childCount() > 0) {
+        if (const nodes::Node* s = tree_.find(selNode_); s && n.isAncestorOf(*s)) ImGui::SetNextItemOpen(true);
+      }
+      const bool open = ImGui::TreeNodeEx("##node", flags, "%s", renaming_ == n.id() ? "" : n.name().c_str());
+      clickAndDrag(n);
+      contextMenu(n);
+      rowLabel(n);
+      if (open) {
+        // children may be added or removed by the menu: copy the list first
+        std::vector<nodes::Node*> kids;
+        for (const auto& c : n.children()) kids.push_back(c.get());
+        for (nodes::Node* c : kids) row(*c);
+        ImGui::TreePop();
+      }
+      ImGui::PopID();
+    };
+    row(tree_.root());
+  }
+  // click on the empty space below: nothing selected
+  if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+    selectNode(nodes::kNoNode);
+  ImGui::EndChild();
+
+  const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
+  if (focused && selNode_ && ImGui::IsKeyPressed(ImGuiKey_Delete)) toDelete = selNode_;
+  if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A) && !ImGui::GetIO().WantTextInput) addNodePopup_ = true;
+  ImGui::End();
+
+  if (toDelete) deleteNode(toDelete);
+  if (toDuplicate) duplicateNode(toDuplicate);
+  if (changed) {
+    world_.push(reg_, assets_, tree_);
+    commitEdit();
+  }
+}
+
+// ---------------------------------------------------------------- "add node" window
+
+void Editor::drawAddNodePopup(bool ja) {
+  constexpr const char* kTitle = "###addnode";
+  if (addNodePopup_) {
+    ImGui::OpenPopup(kTitle);
+    addNodePopup_ = false;
+    addNodeFilter_[0] = 0;
+  }
+  ImGui::SetNextWindowSize(ImVec2{460, 520}, ImGuiCond_Appearing);
+  if (!ImGui::BeginPopupModal(T(ja, "ノードを追加###addnode", "Create new node###addnode"), nullptr)) return;
+  nodes::ClassDB& db = nodes::ClassDB::instance();
+  nodes::Node* parent = tree_.find(selNode_);
+  if (!parent) parent = &tree_.root();
+  ImGui::TextDisabled("%s %s", T(ja, "親:", "Parent:"), parent->path().c_str());
+  ImGui::SetNextItemWidth(-1);
+  if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+  ImGui::InputTextWithHint("##search", T(ja, "探す（名前・説明）", "Search"), addNodeFilter_, sizeof(addNodeFilter_));
+  const std::string filter = addNodeFilter_;
+  bool create = false;
+
+  ImGui::BeginChild("##classes", ImVec2{0, -110}, ImGuiChildFlags_Borders);
+  auto matches = [&](const nodes::ClassInfo& c) {
+    if (filter.empty()) return true;
+    auto has = [&](const std::string& s) {
+      std::string a = s, b = filter;
+      std::transform(a.begin(), a.end(), a.begin(), ::tolower);
+      std::transform(b.begin(), b.end(), b.begin(), ::tolower);
+      return a.find(b) != std::string::npos;
+    };
+    return has(c.name) || has(c.labelJa) || has(c.descriptionJa);
+  };
+  auto pick = [&](const nodes::ClassInfo& c) {
+    ImGui::BeginDisabled(!c.canCreate);
+    const std::string text = c.name + "  " + c.labelJa;
+    if (ImGui::Selectable(text.c_str(), addNodeChoice_ == c.name, ImGuiSelectableFlags_AllowDoubleClick)) {
+      addNodeChoice_ = c.name;
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) create = true;
+    }
+    ImGui::EndDisabled();
+  };
+  if (!filter.empty()) {
+    for (const nodes::ClassInfo* c : db.classes())
+      if (c->canCreate && matches(*c)) pick(*c);
+  } else {
+    std::function<void(const nodes::ClassInfo&)> branch = [&](const nodes::ClassInfo& c) {
+      const auto kids = db.children(c.name);
+      ImGui::PushID(c.name.c_str());
+      if (kids.empty()) {
+        ImGui::TreeNodeEx("##leaf", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                                        ImGuiTreeNodeFlags_SpanAvailWidth);
+        ImGui::SameLine();
+        pick(c);
+      } else {
+        const bool open = ImGui::TreeNodeEx("##branch", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
+        ImGui::SameLine();
+        pick(c);
+        if (open) {
+          for (const nodes::ClassInfo* k : kids) branch(*k);
+          ImGui::TreePop();
+        }
+      }
+      ImGui::PopID();
+    };
+    if (const nodes::ClassInfo* root = db.find("Node")) branch(*root);
+  }
+  ImGui::EndChild();
+  if (const nodes::ClassInfo* c = db.find(addNodeChoice_)) {
+    ImGui::TextWrapped("%s", c->descriptionJa.empty() ? c->labelJa.c_str() : c->descriptionJa.c_str());
+    ImGui::TextDisabled("%s %s", T(ja, "モジュール:", "Module:"), c->module.c_str());
+  }
+  const nodes::ClassInfo* chosen = db.find(addNodeChoice_);
+  ImGui::BeginDisabled(!chosen || !chosen->canCreate);
+  if (ImGui::Button(T(ja, "作る", "Create"), ImVec2{120, 0}) || (create && chosen && chosen->canCreate) ||
+      (ImGui::IsKeyPressed(ImGuiKey_Enter) && chosen && chosen->canCreate)) {
+    if (nodes::Node* n = tree_.create(addNodeChoice_, parent)) {
+      initNewNode(*n);
+      world_.push(reg_, assets_, tree_);
+      selectNode(n->id());
+      tool_ = Tool::Select;
+      commitEdit();
+      setStatus(n->name() + " を足しました");
+    }
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "やめる", "Cancel"), ImVec2{120, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+    ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+}
+
+}  // namespace devibe::app

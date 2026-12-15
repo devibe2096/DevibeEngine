@@ -1,0 +1,216 @@
+// Console commands for the node tree (docs/background-dev.md):
+//   tree                         the scene's nodes, indented
+//   classes                      node classes that can be added
+//   add 種類 [親] [名前]          add a node (parent = a path like Scene/Group; default: the root)
+//   node パス                     select a node
+//   set パス プロパティ 値...      change a property (vec3: 3 numbers, color: 4 numbers, bool: true/false)
+//   get パス プロパティ            print a property
+//   reparent パス 新しい親         move a node (its place in the world stays)
+//   remove パス                   delete a node with its children
+//   expect nodes N               fails when the tree does not have N nodes (tests)
+//   expect prop パス プロパティ 値  fails when the value differs (tests)
+
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <sstream>
+
+#include "console.h"
+#include "devibe/nodes/transform.h"
+#include "editor.h"
+
+namespace devibe::app {
+
+namespace {
+
+std::string valueText(const nodes::Value& v) {
+  std::ostringstream s;
+  switch (nodes::typeOf(v)) {
+    case nodes::ValueType::Bool: s << (std::get<bool>(v) ? "true" : "false"); break;
+    case nodes::ValueType::Int: s << std::get<int>(v); break;
+    case nodes::ValueType::Float: s << std::get<float>(v); break;
+    case nodes::ValueType::String: s << std::get<std::string>(v); break;
+    case nodes::ValueType::Vec2: { auto a = std::get<glm::vec2>(v); s << a.x << " " << a.y; break; }
+    case nodes::ValueType::Vec3: { auto a = std::get<glm::vec3>(v); s << a.x << " " << a.y << " " << a.z; break; }
+    case nodes::ValueType::Color: { auto a = std::get<glm::vec4>(v); s << a.x << " " << a.y << " " << a.z << " " << a.w; break; }
+  }
+  return s.str();
+}
+
+// Reads words a[first..] as a value of the property's kind (or a guess for unknown properties).
+bool parseValue(const std::vector<std::string>& a, std::size_t first, const nodes::PropertyInfo* p, nodes::Value& out) {
+  const std::size_t n = a.size() > first ? a.size() - first : 0;
+  auto num = [&](std::size_t i, float& f) {
+    char* end = nullptr;
+    f = std::strtof(a[first + i].c_str(), &end);
+    return end && *end == 0;
+  };
+  float f[4] = {};
+  const nodes::ValueType type = p ? p->type : n == 1 ? nodes::ValueType::Float : n == 2 ? nodes::ValueType::Vec2
+                                                   : n == 3 ? nodes::ValueType::Vec3 : nodes::ValueType::Color;
+  switch (type) {
+    case nodes::ValueType::Bool:
+      if (n != 1) return false;
+      out = a[first] == "true" || a[first] == "1" || a[first] == "on";
+      return true;
+    case nodes::ValueType::Int:
+      if (n != 1 || !num(0, f[0])) {
+        // an enum may be given by its name
+        if (p && n == 1)
+          for (std::size_t i = 0; i < p->enumNames.size(); ++i)
+            if (p->enumNames[i] == a[first]) { out = static_cast<int>(i); return true; }
+        return false;
+      }
+      out = static_cast<int>(f[0]);
+      return true;
+    case nodes::ValueType::Float:
+      if (n != 1 || !num(0, f[0])) return false;
+      out = f[0];
+      return true;
+    case nodes::ValueType::String: {
+      std::string s;
+      for (std::size_t i = first; i < a.size(); ++i) s += (i > first ? " " : "") + a[i];
+      out = s;
+      return true;
+    }
+    case nodes::ValueType::Vec2:
+      if (n != 2 || !num(0, f[0]) || !num(1, f[1])) return false;
+      out = glm::vec2{f[0], f[1]};
+      return true;
+    case nodes::ValueType::Vec3:
+      if (n != 3 || !num(0, f[0]) || !num(1, f[1]) || !num(2, f[2])) return false;
+      out = glm::vec3{f[0], f[1], f[2]};
+      return true;
+    case nodes::ValueType::Color:
+      if (n != 4) return false;
+      for (std::size_t i = 0; i < 4; ++i)
+        if (!num(i, f[i])) return false;
+      out = glm::vec4{f[0], f[1], f[2], f[3]};
+      return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
+  handled = true;
+  const std::string& c = a[0];
+  Editor& ed = ed_;
+  auto fail = [&](const std::string& why) {
+    print(why, 2);
+    return false;
+  };
+  auto nodeAt = [&](const std::string& path) -> nodes::Node* { return ed.tree_.findByPath(path); };
+  auto finish = [&] {
+    ed.world_.push(ed.reg_, ed.assets_, ed.tree_);
+    ed.commitEdit();
+  };
+
+  if (c == "tree") {
+    std::function<void(const nodes::Node&, int)> show = [&](const nodes::Node& n, int depth) {
+      print(std::string(static_cast<std::size_t>(depth) * 2, ' ') + n.name() + "  (" + n.type() + ")" +
+            (n.id() == ed.selNode_ ? "  ← 選択中" : ""));
+      for (const auto& k : n.children()) show(*k, depth + 1);
+    };
+    show(ed.tree_.root(), 0);
+    return true;
+  }
+  if (c == "classes") {
+    for (const nodes::ClassInfo* k : nodes::ClassDB::instance().classes())
+      if (k->canCreate) print(k->name + "  " + k->labelJa + "  [" + k->module + "]");
+    return true;
+  }
+  if (c == "add") {
+    if (a.size() < 2) return fail("使い方: add 種類 [親のパス] [名前]");
+    nodes::Node* parent = a.size() >= 3 ? nodeAt(a[2]) : &ed.tree_.root();
+    if (!parent) return fail("親が見つかりません: " + a[2]);
+    const nodes::ClassInfo* k = nodes::ClassDB::instance().find(a[1]);
+    if (!k || !k->canCreate) return fail("その種類のノードは作れません: " + a[1] + "（classes で一覧）");
+    nodes::Node* n = ed.tree_.create(a[1], parent, a.size() >= 4 ? a[3] : std::string{});
+    if (!n) return fail("作れませんでした");
+    ed.initNewNode(*n);
+    ed.selectNode(n->id());
+    finish();
+    print("足しました: " + n->path());
+    return true;
+  }
+  if (c == "node") {
+    if (a.size() < 2) return fail("使い方: node パス");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    ed.selectNode(n->id());
+    print("選びました: " + n->path() + " (" + n->type() + ")");
+    return true;
+  }
+  if (c == "set") {
+    if (a.size() < 4) return fail("使い方: set パス プロパティ 値...");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    const nodes::PropertyInfo* p = nodes::ClassDB::instance().property(n->type(), a[2]);
+    nodes::Value v;
+    if (!parseValue(a, 3, p, v)) return fail("値の形が違います（" + std::string(p ? nodes::valueTypeName(p->type) : "?") + "）");
+    n->set(a[2], v);
+    finish();
+    print(n->path() + "." + a[2] + " = " + valueText(n->get(a[2])));
+    return true;
+  }
+  if (c == "get") {
+    if (a.size() < 3) return fail("使い方: get パス プロパティ");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    print(n->path() + "." + a[2] + " = " + valueText(n->get(a[2])));
+    return true;
+  }
+  if (c == "reparent") {
+    if (a.size() < 3) return fail("使い方: reparent パス 新しい親のパス");
+    nodes::Node* n = nodeAt(a[1]);
+    nodes::Node* p = nodeAt(a[2]);
+    if (!n || !p) return fail("見つかりません");
+    const glm::mat4 world = nodes::globalTransform3D(*n);
+    if (!ed.tree_.reparent(n->id(), p->id())) return fail("そこへは動かせません（自分の子の下など）");
+    if (n->family() == nodes::Family::Spatial3D) nodes::setGlobalTransform3D(*n, world);
+    finish();
+    print("動かしました: " + n->path());
+    return true;
+  }
+  if (c == "remove") {
+    if (a.size() < 2) return fail("使い方: remove パス");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    const std::size_t before = ed.tree_.size();
+    ed.deleteNode(n->id());
+    if (ed.tree_.size() == before) return fail("消せませんでした（根・プレイヤーは消せません）");
+    print("消しました");
+    return true;
+  }
+  if (c == "expect" && a.size() >= 3 && a[1] == "nodes") {
+    const int want = std::atoi(a[2].c_str());
+    const int have = static_cast<int>(ed.tree_.size());
+    if (have != want) return fail("ノードの数が違います: " + std::to_string(have) + "（期待 " + a[2] + "）");
+    print("OK: ノードは " + std::to_string(have) + " 個");
+    return true;
+  }
+  if (c == "expect" && a.size() >= 5 && a[1] == "prop") {
+    nodes::Node* n = nodeAt(a[2]);
+    if (!n) return fail("見つかりません: " + a[2]);
+    const nodes::PropertyInfo* p = nodes::ClassDB::instance().property(n->type(), a[3]);
+    nodes::Value want;
+    if (!parseValue(a, 4, p, want)) return fail("値の形が違います");
+    const nodes::Value have = n->get(a[3]);
+    bool same = have == want;
+    if (!same && nodes::typeOf(have) == nodes::typeOf(want)) {  // numbers: allow tiny float noise
+      const std::string h = valueText(have), w = valueText(want);
+      std::istringstream hs(h), ws(w);
+      same = true;
+      for (float x, y; ws >> y;) same = same && (hs >> x) && std::abs(x - y) < 1e-3f;
+    }
+    if (!same) return fail(n->path() + "." + a[3] + " = " + valueText(have) + "（期待 " + valueText(want) + "）");
+    print("OK: " + n->path() + "." + a[3] + " = " + valueText(have));
+    return true;
+  }
+  handled = false;
+  return false;
+}
+
+}  // namespace devibe::app

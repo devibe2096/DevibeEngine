@@ -104,6 +104,13 @@ constexpr const char* kHelp =
     "  expect count N             物の数が N でなければ失敗にする（テスト用）\n"
     "  log [N]                    logs/devibe.log の最後の N 行\n"
     "  restart                    最新のコードでビルドして開き直す（エディターのみ・保存してから）\n"
+    "  tree / classes             ノードの木 / 足せるノードの種類\n"
+    "  add 種類 [親] [名前]       ノードを足す（親はパス 例: Scene/Group）\n"
+    "  node パス                  ノードを選ぶ\n"
+    "  set パス プロパティ 値     プロパティを変える（例: set Cube position 1 0 2）\n"
+    "  get パス プロパティ        プロパティを見る\n"
+    "  reparent パス 親 / remove パス   親を変える / 消す\n"
+    "  expect nodes N / expect prop パス プロパティ 値   （テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 
@@ -163,6 +170,11 @@ bool Console::runOne(const std::vector<std::string>& a) {
   if (c == "help" || c == "?") {
     print(kHelp);
     return true;
+  }
+  {
+    bool handled = false;
+    const bool r = runNodeCommand(a, handled);
+    if (handled) return r;
   }
   if (c == "status") {
     const auto objs = ed_.objects();

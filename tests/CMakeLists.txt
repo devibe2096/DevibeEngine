@@ -1,5 +1,5 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene interchange canvas input project panels nodes)
+foreach(name ecs movement camera scene interchange canvas input project panels nodes node_world)
   add_executable(test_${name} test_${name}.cpp)
   target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})
@@ -74,9 +74,9 @@ add_test(NAME sandbox_lights
          COMMAND DevibeSandbox --hidden --new --lights-demo --hd2d --play --frames 10 --selftest)
 set_tests_properties(sandbox_lights PROPERTIES LABELS "gpu" TIMEOUT 120)
 
-# Unreal-style view controls: right-drag look, right + W/E fly, Alt + left orbit, W/E/R handle keys.
+# Godot-style view controls: right-drag look, right + W/E fly, middle-drag orbit, Shift+middle pan, W/E/R handle keys.
 add_test(NAME sandbox_camera
-         COMMAND DevibeSandbox --hidden --new --camera-demo --frames 58 --selftest)
+         COMMAND DevibeSandbox --hidden --new --camera-demo --frames 66 --selftest)
 set_tests_properties(sandbox_camera PROPERTIES LABELS "gpu" TIMEOUT 120)
 
 # Fast Scene and FileSystem panels, hidden, in a fresh project in the temp folder: add scenes
@@ -97,3 +97,10 @@ set_tests_properties(sandbox_console PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_console_fails
          COMMAND DevibeSandbox --new --run "status; no-such-command")
 set_tests_properties(sandbox_console_fails PROPERTIES LABELS "gpu" TIMEOUT 120 WILL_FAIL TRUE)
+
+# The node tree from the console (Godot-like scenes): add a group and a box, move the group (the box
+# follows), change the box's shape, hide / show, reparent keeping the place, undo, save and open again.
+add_test(NAME sandbox_nodes
+         COMMAND DevibeSandbox --new --run
+                 "expect nodes 45; add Node3D Scene Group; add MeshInstance3D Scene/Group Box; expect nodes 47; expect count 45; set Scene/Group position 0 0 5; set Scene/Group/Box position 1 0 0; expect prop Scene/Group/Box position 1 0 0; set Scene/Group/Box mesh 4; expect count 45; set Scene/Group visible false; expect count 44; set Scene/Group visible true; expect count 45; reparent Scene/Group/Box Scene; expect prop Scene/Box position 1 0 5; undo; expect prop Scene/Group/Box position 1 0 0; tree; save ${CMAKE_CURRENT_BINARY_DIR}/nodes_test.scene.json; new; expect nodes 45; open ${CMAKE_CURRENT_BINARY_DIR}/nodes_test.scene.json; expect nodes 47; expect prop Scene/Group position 0 0 5; expect prop Scene/Group/Box mesh 4; remove Scene/Group; expect nodes 45; expect count 44")
+set_tests_properties(sandbox_nodes PROPERTIES LABELS "gpu" TIMEOUT 120)

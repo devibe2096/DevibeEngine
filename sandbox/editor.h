@@ -3,6 +3,7 @@
 // save and load scenes, and switch to Play to walk around.
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,8 +19,10 @@
 #include "devibe/canvas/canvas.h"
 #include "devibe/canvas/font.h"
 #include "devibe/core/ecs.h"
+#include "devibe/nodes/node.h"
 #include "devibe/project/project.h"
 #include "devibe/scene/camera.h"
+#include "devibe/scene/node_world.h"
 #include "devibe/scene/scene_data.h"
 #include "devibe/scene/scene_world.h"
 #include "gizmo.h"
@@ -92,6 +95,11 @@ class Editor {
   ecs::Entity selected() const { return selected_; }
   Mode mode() const { return mode_; }
   ecs::Registry& registry() { return reg_; }
+  nodes::SceneTree& tree() { return tree_; }
+  nodes::NodeId selectedNode() const { return selNode_; }
+  void selectNode(nodes::NodeId id);
+  scene::NodeWorld& nodeWorld() { return world_; }
+  void commitForTest() { commitEdit(); }
   scene::OrbitCamera& camera() { return camera_; }
   const scene::SceneSettings& settings() const { return settings_; }
   std::vector<scene::ObjectData> objects() { return scene::collectObjects(reg_); }
@@ -103,7 +111,7 @@ class Editor {
   void updatePlay(float dt);
   void updateCameraControls(float dt, bool allowKeys, bool allowMouse);
   void commitEdit();
-  void applyUndoState(const std::vector<scene::ObjectData>& state);
+  void applyUndoState(const std::string& state);
   void deleteSelected();
   void duplicateSelected();
   void rotateSelected(float degrees);
@@ -112,7 +120,6 @@ class Editor {
   void setStatus(const std::string& text);
 
   void drawToolPanel(bool ja);
-  void drawInspector(bool ja);
   void drawStatusBar(bool ja);
   void drawFilePopups(bool ja);
   void drawInterchange(bool ja, float full);
@@ -129,7 +136,42 @@ class Editor {
   scene::SceneAssets assets_;
   scene::OrbitCamera camera_;
   scene::SceneSettings settings_;
-  scene::EditHistory history_;
+  nodes::TreeHistory history_;
+  // The scene as a node tree (Godot-like). The ECS world above is made from it (scene::NodeWorld).
+  nodes::SceneTree tree_;
+  scene::NodeWorld world_;
+  nodes::NodeId selNode_ = nodes::kNoNode;  // the selected node (selected_ is its entity, if it has one)
+  nodes::NodeId lastSelNode_ = nodes::kNoNode;
+  ecs::Entity lastSelEntity_ = ecs::kNullEntity;
+  std::string nodeClipboard_;
+  void syncSelection();
+  void syncWorld();  // both ways, every frame while editing
+  nodes::Node* placeParent();  // where placed objects go: the selected group, else the root
+  // scene dock and inspector (scene_dock.cpp, inspector.cpp)
+  void drawSceneDock(bool ja);
+  void drawNodeInspector(bool ja);
+  void drawAddNodePopup(bool ja);
+  void drawSceneSettings(bool ja);
+  bool inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo& p);  // true when an edit finished
+  bool addNodePopup_ = false;
+  char addNodeFilter_[64] = {};
+  std::string addNodeChoice_ = "Node3D";
+  nodes::NodeId renaming_ = nodes::kNoNode;
+  char renameBuf_[128] = {};
+  char inspectorName_[128] = {};
+  nodes::NodeId inspectorNameFor_ = nodes::kNoNode;
+  nodes::NodeId scrollToNode_ = nodes::kNoNode;
+  void initNewNode(nodes::Node& n);  // a fresh node from "add node": sensible place and look
+ public:
+  // Modules (2D, UI) set this to place their fresh nodes (e.g. in the middle of the game screen).
+  std::function<void(nodes::Node&)> initNodeHook_;
+ private:
+  void deleteNode(nodes::NodeId id);
+  void duplicateNode(nodes::NodeId id);
+  // non-object nodes (groups, markers ...) in the 3D view: drawn as small diamonds, picked by distance
+  void drawNodeMarkers();
+  nodes::NodeId pickNodeMarker(glm::vec2 mouse) const;
+  glm::vec2 projectToScreen(glm::vec3 world, bool* inFront = nullptr) const;
 
   Mode mode_ = Mode::Edit;
   Tool tool_ = Tool::Select;
@@ -137,7 +179,7 @@ class Editor {
   float placeYawDeg_ = 0.0f;
   ecs::Entity selected_ = ecs::kNullEntity;
   std::optional<scene::ObjectData> ghost_;
-  std::vector<scene::ObjectData> playSnapshot_;
+  std::string playSnapshot_;
 
   // dragging
   bool dragging_ = false;
@@ -154,6 +196,9 @@ class Editor {
   bool gizmoHot_ = false;   // last frame the mouse was on a handle or dragging one
   bool gizmoWasUsing_ = false;
   void lookAround(glm::vec2 deltaDeg);
+  void updateGodotNavigation(float dt, bool keys, bool mouseFree);  // view_nav.cpp
+  void focusSelection();
+  enum class Drag3D { None, Orbit, Pan, Zoom } navDrag_ = Drag3D::None;
   void drawSelectedGizmo();  // turn the view, the eye stays where it is
  public:
   GizmoMode gizmoMode() const { return gizmo_; }
@@ -200,7 +245,6 @@ class Editor {
   int focusDelay_ = 0;
   void buildDefaultDocking();
   char outlinerFilter_[64] = {};
-  void drawOutliner(bool ja);
   void drawContentBrowser(bool ja);
  public:
   void showContentBrowser(bool show) { showContent_ = show; }

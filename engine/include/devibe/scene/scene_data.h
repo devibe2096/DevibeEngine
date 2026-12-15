@@ -27,6 +27,10 @@ struct ObjectData {
 
 ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position = glm::vec3{0.0f});
 
+// A post process volume's numbers as JSON text and back (kept with its node in the node tree).
+std::string volumeToJsonText(const PostVolume& v);
+bool volumeFromJsonText(const std::string& text, PostVolume& v);
+
 struct SceneSettings {
   // camera
   float cameraYawDeg = 45.0f;
@@ -49,6 +53,9 @@ struct SceneSettings {
 struct SceneData {
   SceneSettings settings;
   std::vector<ObjectData> objects;
+  // The node tree (devibe/nodes, JSON text). Empty in files from before the node tree:
+  // then the editor makes the tree from `objects`. `objects` is still written (other tools read it).
+  std::string nodes;
 };
 
 inline constexpr int kSceneFormatVersion = 1;

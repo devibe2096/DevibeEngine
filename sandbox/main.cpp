@@ -19,7 +19,8 @@
 //   --lights-demo       put an evening sun, sky, a lamp and a spot light in the scene
 //   --hd2d              put an HD-2D post process volume in the scene (screenshots)
 //   --axes-back-test    self test: axis click, then middle click goes back (view and projection)
-//   --camera-demo       editor: right-drag look, fly with WASD/E, Alt orbit, W/E/R handles (self test)
+//   --camera-demo       editor (Godot navigation): right-drag look, fly with WASD/E, middle-drag orbit,
+//                       Shift+middle pan, W/E/R handles (self test)
 //   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
@@ -405,7 +406,7 @@ struct PadDemo {
 
 // --camera-demo: Unreal-style view controls in the editor, driven by pretend mouse and keys.
 struct CameraDemo {
-  bool lookOk = false, eyeStillOk = false, flyOk = false, upOk = false, orbitOk = false, gizmoKeysOk = false;
+  bool lookOk = false, eyeStillOk = false, flyOk = false, upOk = false, orbitOk = false, gizmoKeysOk = false, panOk = false;
   glm::vec3 eye0{0.0f}, fwd0{0.0f}, right0{0.0f}, eye1{0.0f}, target1{0.0f};
   float yaw1 = 0.0f;
 
@@ -419,7 +420,7 @@ struct CameraDemo {
       right0 = glm::normalize(glm::cross(fwd0, glm::vec3{0, 1, 0}));
     }
     // the real cursor is read every frame: put the pretend one back each time
-    in.setMousePosition(cx + (frame >= 4 && frame < 41 ? 60.0f : 0.0f) + (frame >= 45 ? 80.0f : 0.0f), cy);
+    in.setMousePosition(cx + (frame >= 4 && frame < 41 ? 60.0f : 0.0f) + (frame >= 45 ? 80.0f : 0.0f) + (frame >= 60 ? 50.0f : 0.0f), cy);
     // right button held, mouse moves 60 px right: the view turns right, the eye stays
     in.setMouseDown(MouseButton::Right, frame >= 2 && frame < 40);
     if (frame == 6) {
@@ -434,14 +435,20 @@ struct CameraDemo {
     }
     in.setDown(Key::E, frame >= 22 && frame < 32);  // and up
     if (frame == 33) upOk = cam.position().y > eye1.y + 0.5f;
-    // Alt + left drag: turn around the focus point
+    // middle drag (Godot): turn around the focus point
     if (frame == 41) {
       target1 = cam.target;
       yaw1 = cam.yawDeg;
     }
-    in.setDown(Key::LeftAlt, frame >= 42 && frame < 48);
-    in.setMouseDown(MouseButton::Left, frame >= 43 && frame < 47);
+    in.setMouseDown(MouseButton::Middle, (frame >= 43 && frame < 47) || (frame >= 58 && frame < 63));
     if (frame == 48) orbitOk = std::abs(cam.yawDeg - yaw1) > 5.0f && glm::distance(cam.target, target1) < 1e-3f;
+    // Shift + middle drag: slide (the focus point moves, the angle does not)
+    if (frame == 56) {
+      target1 = cam.target;
+      yaw1 = cam.yawDeg;
+    }
+    in.setDown(Key::LeftShift, frame >= 57 && frame < 64);
+    if (frame == 64) panOk = glm::distance(cam.target, target1) > 0.2f && std::abs(cam.yawDeg - yaw1) < 1e-3f;
     // Q W E R pick the handles
     in.setDown(Key::E, (frame >= 22 && frame < 32) || frame == 50);
     if (frame == 51) gizmoKeysOk = ed.gizmoMode() == app::GizmoMode::Rotate;
@@ -710,7 +717,8 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
     report("camera: the eye stays put while looking around", cameraDemo.eyeStillOk);
     report("camera: right button + W flies forward", cameraDemo.flyOk);
     report("camera: right button + E goes up", cameraDemo.upOk);
-    report("camera: Alt + left drag turns around the focus point", cameraDemo.orbitOk);
+    report("camera: middle drag turns around the focus point (Godot)", cameraDemo.orbitOk);
+    report("camera: Shift + middle drag slides the view (Godot)", cameraDemo.panOk);
     report("handles: E rotate, R scale, W move", cameraDemo.gizmoKeysOk);
   }
   if (opt.axesBackTest) {

@@ -54,6 +54,7 @@ class Console {
     int kind = 0;  // 0 output, 1 the command typed, 2 error
   };
   void print(const std::string& text, int kind = 0);
+  bool runNodeCommand(const std::vector<std::string>& args, bool& handled);  // console_nodes.cpp
   bool runOne(const std::vector<std::string>& args);
   std::filesystem::path resolve(const std::string& file) const;
   void readLogTail();

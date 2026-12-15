@@ -121,6 +121,19 @@ ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position) {
   return o;
 }
 
+std::string volumeToJsonText(const PostVolume& v) { return volumeToJson(v).dump(); }
+
+bool volumeFromJsonText(const std::string& text, PostVolume& v) {
+  const json j = json::parse(text, nullptr, false);
+  if (j.is_discarded() || !j.is_object()) return false;
+  try {
+    volumeFromJson(j, v);
+  } catch (const json::exception&) {
+    return false;
+  }
+  return true;
+}
+
 std::string sceneToJson(const SceneData& scene) {
   const SceneSettings& s = scene.settings;
   json j;
@@ -150,6 +163,10 @@ std::string sceneToJson(const SceneData& scene) {
     objects.push_back(std::move(item));
   }
   j["objects"] = std::move(objects);
+  if (!scene.nodes.empty()) {
+    json tree = json::parse(scene.nodes, nullptr, false);
+    if (!tree.is_discarded()) j["nodes"] = std::move(tree);
+  }
   return j.dump(2);
 }
 
@@ -209,6 +226,7 @@ bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, 
         result.objects.push_back(d);
       }
     }
+    if (j.contains("nodes") && j.at("nodes").is_object()) result.nodes = j.at("nodes").dump();
   } catch (const json::exception& e) {
     return fail(std::string("数値の種類が正しくありません: ") + e.what());
   }

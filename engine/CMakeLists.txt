@@ -23,6 +23,7 @@ add_library(devibe_core STATIC
   src/scene/carry.cpp
   src/scene/post_volume.cpp
   src/scene/lights.cpp
+  src/scene/node_world.cpp
   src/render/post_process.cpp
   src/nodes/class_db.cpp
   src/nodes/node.cpp

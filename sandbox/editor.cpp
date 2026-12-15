@@ -1,5 +1,7 @@
 #include "editor.h"
 
+#include "devibe/nodes/transform.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -27,7 +29,8 @@
 
 namespace devibe::app {
 namespace {
-constexpr float kRightColumn = 400.0f;    // outliner and details width
+constexpr float kRightColumn = 380.0f;    // inspector width (right)
+constexpr float kLeftColumn = 300.0f;     // scene tree and files width (left)
 constexpr float kOutlinerHeight = 300.0f;  // outliner | Fast Scene tabs
 constexpr float kContentHeight = 220.0f;   // content browser | FileSystem tabs at the bottom
 }  // namespace
@@ -182,8 +185,10 @@ void Editor::updateHud() {
       alwaysRun_ = hud_.flag("AlwaysRun").value_or(false);
     } else if (e.name == "ResetButton") {
       const ecs::Entity player = scene::findPlayer(reg_);
-      for (const auto& o : playSnapshot_) {
-        if (o.kind == PrefabKind::Player) reg_.get<scene::Transform>(player).position = o.position;
+      nodes::SceneTree before;
+      if (reg_.valid(player) && before.fromJson(playSnapshot_)) {
+        for (const auto& o : scene::objectsOfTree(before))
+          if (o.kind == PrefabKind::Player) reg_.get<scene::Transform>(player).position = o.position;
       }
       setStatus("はじめの場所に戻りました");
     } else if (e.name == "HideButton") {
@@ -241,12 +246,13 @@ void Editor::newScene() {
   add(PrefabKind::GrassBlock, {-6.0f, 1.0f, -2.0f}, {1, 1, 1});
   add(PrefabKind::DirtBlock, {-2.0f, 0.0f, -1.0f}, {1, 1, 1});
 
-  scene::loadObjects(reg_, assets_, objs);
+  scene::treeFromObjects(tree_, objs);
+  world_.rebuild(reg_, assets_, tree_);
   settings_ = scene::SceneSettings{};
   cameraFromSettings();
   camera_.target = glm::vec3{0.0f};
-  history_.reset(scene::collectObjects(reg_));
-  selected_ = ecs::kNullEntity;
+  history_.reset(tree_.toJson());
+  selectNode(nodes::kNoNode);
   currentFile_.clear();
   dirty_ = false;
 }
@@ -260,13 +266,15 @@ bool Editor::openScene(const fs::path& path) {
     return false;
   }
   if (mode_ == Mode::Play) setMode(Mode::Edit);
-  scene::loadObjects(reg_, assets_, data.objects);
+  // files from before the node tree have only the flat list of objects
+  if (data.nodes.empty() || !tree_.fromJson(data.nodes, &error)) scene::treeFromObjects(tree_, data.objects);
+  world_.rebuild(reg_, assets_, tree_);
   settings_ = data.settings;
   cameraFromSettings();
   const ecs::Entity player = scene::findPlayer(reg_);
-  camera_.target = reg_.get<scene::Transform>(player).position;
-  history_.reset(scene::collectObjects(reg_));
-  selected_ = ecs::kNullEntity;
+  camera_.target = reg_.valid(player) ? reg_.get<scene::Transform>(player).position : glm::vec3{0.0f};
+  history_.reset(tree_.toJson());
+  selectNode(nodes::kNoNode);
   currentFile_ = path;
   dirty_ = false;
   if (fast_ && !fast_->hasThumbnail(project::projectRelative(project_, path))) requestThumbnail();
@@ -278,9 +286,11 @@ bool Editor::openScene(const fs::path& path) {
 bool Editor::saveScene(const fs::path& path) {
   if (mode_ == Mode::Play) setMode(Mode::Edit);  // save the edited layout, not where play left things
   settingsFromCamera();
+  syncWorld();
   scene::SceneData data;
   data.settings = settings_;
-  data.objects = scene::collectObjects(reg_);
+  data.objects = scene::objectsOfTree(tree_);
+  data.nodes = tree_.toJson();
   std::string error;
   if (!scene::saveSceneFile(toUtf8(path), data, &error)) {
     setStatus("保存できませんでした: " + error);
@@ -422,43 +432,106 @@ void Editor::setStatus(const std::string& text) {
 // ---------------------------------------------------------------- editing helpers
 
 void Editor::commitEdit() {
-  history_.commit(scene::collectObjects(reg_));
+  world_.pull(reg_, tree_, placeParent());
+  world_.push(reg_, assets_, tree_);
+  syncSelection();
+  history_.commit(tree_.toJson());
   dirty_ = true;
 }
 
-void Editor::applyUndoState(const std::vector<scene::ObjectData>& state) {
-  // keep the same object selected (by its place in the list)
-  int index = -1;
-  const auto before = scene::objectEntities(reg_);
-  for (std::size_t i = 0; i < before.size(); ++i)
-    if (before[i] == selected_) index = static_cast<int>(i);
-  scene::loadObjects(reg_, assets_, state);
-  const auto after = scene::objectEntities(reg_);
-  selected_ = (index >= 0 && index < static_cast<int>(after.size())) ? after[static_cast<std::size_t>(index)]
-                                                                      : ecs::kNullEntity;
+void Editor::applyUndoState(const std::string& state) {
+  // the same node stays selected (ids are kept in the saved tree)
+  if (!tree_.fromJson(state)) return;
+  world_.rebuild(reg_, assets_, tree_);
+  if (!tree_.find(selNode_)) selNode_ = nodes::kNoNode;
+  selected_ = world_.entityOf(selNode_);
+  lastSelEntity_ = selected_;
+  lastSelNode_ = selNode_;
   dirty_ = true;
 }
 
-void Editor::deleteSelected() {
-  if (!reg_.valid(selected_)) return;
-  if (reg_.get<scene::SceneObject>(selected_).kind == PrefabKind::Player) {
+void Editor::selectNode(nodes::NodeId id) {
+  selNode_ = tree_.find(id) ? id : nodes::kNoNode;
+  selected_ = world_.entityOf(selNode_);
+  lastSelNode_ = selNode_;
+  lastSelEntity_ = selected_;
+  if (selNode_) scrollToNode_ = selNode_;
+}
+
+// Who changed the selection last wins: the 3D view / console (selected_ entity) or the scene dock (selNode_).
+void Editor::syncSelection() {
+  if (selected_ != lastSelEntity_) {
+    selNode_ = reg_.valid(selected_) ? world_.nodeOf(selected_) : nodes::kNoNode;
+    if (selNode_) scrollToNode_ = selNode_;
+  }
+  if (selNode_ && !tree_.find(selNode_)) selNode_ = nodes::kNoNode;
+  selected_ = world_.entityOf(selNode_);
+  lastSelEntity_ = selected_;
+  lastSelNode_ = selNode_;
+}
+
+void Editor::syncWorld() {
+  if (mode_ != Mode::Edit) return;
+  world_.pull(reg_, tree_, placeParent());
+  world_.push(reg_, assets_, tree_);
+  syncSelection();
+}
+
+nodes::Node* Editor::placeParent() {
+  // like Godot: new things go under the selected node when it is a plain 3D group, else under the root
+  nodes::Node* n = tree_.find(selNode_);
+  if (n && n->type() == "Node3D") return n;
+  return &tree_.root();
+}
+
+void Editor::deleteSelected() { deleteNode(selNode_); }
+
+void Editor::deleteNode(nodes::NodeId id) {
+  nodes::Node* n = tree_.find(id);
+  if (!n) return;
+  if (!n->parent()) {
+    setStatus("いちばん上のノード（シーンの根）は消せません");
+    return;
+  }
+  bool hasPlayer = scene::isPlayerNode(*n);
+  for (nodes::Node* d : tree_.all())
+    if (n->isAncestorOf(*d) && scene::isPlayerNode(*d)) hasPlayer = true;
+  if (hasPlayer && tree_.root().family() == nodes::Family::Spatial3D) {
     setStatus("プレイヤーは消せません（1人必要です）");
     return;
   }
-  reg_.destroy(selected_);
-  selected_ = ecs::kNullEntity;
+  tree_.remove(id);
+  if (id == selNode_) selectNode(nodes::kNoNode);
+  world_.push(reg_, assets_, tree_);
   commitEdit();
 }
 
-void Editor::duplicateSelected() {
-  if (!reg_.valid(selected_)) return;
-  scene::ObjectData d = scene::objectDataOf(reg_, selected_);
-  if (d.kind == PrefabKind::Player) d.kind = PrefabKind::Character;
-  const glm::vec3 right = scene::groundRight(camera_.yawDeg);
-  const float step = std::max(1.0f, settings_.gridSize * 2.0f);
-  d.position += glm::vec3{std::round(right.x) * step, 0.0f, std::round(right.z) * step};
-  if (std::round(right.x) == 0.0f && std::round(right.z) == 0.0f) d.position.x += step;
-  selected_ = scene::spawnObject(reg_, assets_, d);
+void Editor::duplicateSelected() { duplicateNode(selNode_); }
+
+void Editor::duplicateNode(nodes::NodeId id) {
+  nodes::Node* src = tree_.find(id);
+  if (!src || !src->parent()) return;
+  nodes::Node* copy = tree_.duplicate(id);
+  if (!copy) return;
+  // a copy of the player becomes a paper person (one player per scene)
+  for (nodes::Node* d : tree_.all()) {
+    if ((d == copy || copy->isAncestorOf(*d)) && scene::isPlayerNode(*d)) {
+      tree_.changeType(d->id(), "Sprite3D");
+      if (d == copy) tree_.rename(d->id(), "Character");
+    }
+  }
+  if (copy->family() == nodes::Family::Spatial3D) {
+    // next to the original, to the right on screen
+    const glm::vec3 right = scene::groundRight(camera_.yawDeg);
+    const float step = std::max(1.0f, settings_.gridSize * 2.0f);
+    glm::vec3 offset{std::round(right.x) * step, 0.0f, std::round(right.z) * step};
+    if (offset == glm::vec3{0.0f}) offset.x = step;
+    nodes::setGlobalPosition3D(*copy, nodes::globalPosition3D(*copy) + offset);
+  } else if (copy->isA("Node2D")) {
+    copy->set("position", copy->getVec2("position") + glm::vec2{32.0f, 32.0f});
+  }
+  world_.push(reg_, assets_, tree_);
+  selectNode(copy->id());
   commitEdit();
 }
 
@@ -472,7 +545,8 @@ void Editor::rotateSelected(float degrees) {
 void Editor::setMode(Mode mode) {
   if (mode == mode_) return;
   if (mode == Mode::Play) {
-    playSnapshot_ = scene::collectObjects(reg_);
+    syncWorld();
+    playSnapshot_ = tree_.toJson();
     ghost_.reset();
     carried_ = ecs::kNullEntity;
     carryGhost_.reset();
@@ -489,7 +563,7 @@ void Editor::setMode(Mode mode) {
     carried_ = ecs::kNullEntity;
     carryGhost_.reset();
     const ecs::Entity player = scene::findPlayer(reg_);
-    camera_.target = reg_.get<scene::Transform>(player).position;
+    if (reg_.valid(player)) camera_.target = reg_.get<scene::Transform>(player).position;
   }
   mode_ = mode;
 }
@@ -541,6 +615,7 @@ void Editor::update(float dt) {
 
   gameInput_->update(in);
   if (in.pressed(Key::F3) && mode_ == Mode::Play) hud_.visible = !hud_.visible;
+  syncWorld();  // inspector / gizmo edits of last frame -> world, world moves -> nodes
   if (mode_ == Mode::Play) {
     updateHud();
     updatePlay(dt);
@@ -656,6 +731,7 @@ void Editor::updatePlay(float dt) {
   if (glm::dot(move.axis, move.axis) > 0.01f) facing_ = scene::moveDirectionFromInput(move.axis, camera_.yawDeg);
   scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
   const ecs::Entity player = scene::findPlayer(reg_);
+  if (!reg_.valid(player)) return;  // a 2D or UI scene: nobody to walk
   // a simple hop on "jump" (no physics yet: up and down on a curve, landing where the ground is)
   auto& t = reg_.get<scene::Transform>(player);
   if (keys && act.pressed("jump") && jumpTime_ < 0.0f) jumpTime_ = 0.0f;
@@ -728,63 +804,13 @@ void Editor::updateEdit(float dt) {
   const bool ctrl = in.down(Key::LeftCtrl);
   const bool shift = in.down(Key::LeftShift);
 
-  // camera, like Unreal:
-  //   right mouse held: look around; with it WASD flies, Q/E go down/up, the wheel sets the speed
-  //   Alt + left drag: turn around the focus point / middle drag: slide (grab the ground)
-  //   wheel: zoom / arrows: slide / F: go to the selected object
+  // camera, like Godot's 3D editor (view_nav.cpp):
+  //   middle drag: turn around the focus point / Shift + middle drag: slide / Ctrl + middle drag or wheel: zoom
+  //   right mouse held: look around, WASD flies, Q/E down/up, Shift faster, wheel sets the speed
+  //   F: focus the selection / numpad-like keys are on the corner axes (click a ball)
   const glm::vec2 mouse{in.mouseX(), in.mouseY()};
-  const bool wasTurning = flying_ || orbiting_;
   const bool alt = in.down(Key::LeftAlt);
-  if (mouseFree && in.mousePressed(MouseButton::Right)) flying_ = true;
-  if (!in.mouseDown(MouseButton::Right)) flying_ = false;
-  if (mouseFree && alt && in.mousePressed(MouseButton::Left)) orbiting_ = true;
-  // the mouse movement since last frame, only while a turn was already going (no jump on press)
-  const glm::vec2 mouseDelta = wasTurning ? mouse - lastMouse_ : glm::vec2{0.0f};
-  lastMouse_ = mouse;
-  if (!in.mouseDown(MouseButton::Left)) orbiting_ = false;
-  updateCameraControls(dt, false, mouseFree && !flying_);
-  if (flying_) {
-    lookAround(mouseDelta * 0.25f);
-    if (in.scrollY() != 0.0f) flySpeed_ = std::clamp(flySpeed_ * std::pow(1.25f, in.scrollY()), 1.0f, 60.0f);
-    if (keys) {
-      const glm::vec3 eye = camera_.position();
-      const glm::vec3 fwd = glm::normalize(camera_.target - eye);
-      const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3{0.0f, 1.0f, 0.0f}));
-      glm::vec3 v{0.0f};
-      if (in.down(Key::W)) v += fwd;
-      if (in.down(Key::S)) v -= fwd;
-      if (in.down(Key::D)) v += right;
-      if (in.down(Key::A)) v -= right;
-      if (in.down(Key::E)) v.y += 1.0f;
-      if (in.down(Key::Q)) v.y -= 1.0f;
-      if (glm::dot(v, v) > 0.0f) camera_.target += glm::normalize(v) * flySpeed_ * (shift ? 2.5f : 1.0f) * dt;
-    }
-  } else if (orbiting_) {
-    camera_.yawDeg = wrapDegrees(camera_.yawDeg - mouseDelta.x * 0.3f);
-    camera_.pitchDeg = std::clamp(camera_.pitchDeg + mouseDelta.y * 0.3f, -89.0f, 89.0f);
-    viewTurn_.t = 1.0f;
-    beforeAxes_.reset();
-    if (orthoFromAxes_) {
-      camera_.orthographic = false;
-      orthoFromAxes_ = false;
-    }
-  }
-  if (keys && !ctrl && !flying_) {
-    const glm::vec2 axis = scene::moveAxisFromKeys(in.down(Key::Up), in.down(Key::Down), in.down(Key::Left), in.down(Key::Right));
-    camera_.target += scene::moveDirectionFromInput(axis, camera_.yawDeg) * camera_.distance * 0.9f * dt;
-  }
-  if (mouseFree && in.mousePressed(MouseButton::Middle)) {
-    if (auto hit = groundPointUnderPixel(mouse)) {
-      panning_ = true;
-      panAnchor_ = *hit;
-    }
-  }
-  if (!in.mouseDown(MouseButton::Middle)) panning_ = false;
-  if (panning_) {
-    if (auto hit = groundPointUnderPixel(mouse)) camera_.target += panAnchor_ - *hit;
-  }
-  camera_.target.x = std::clamp(camera_.target.x, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
-  camera_.target.z = std::clamp(camera_.target.z, -scene::kWorldHalfExtent, scene::kWorldHalfExtent);
+  updateGodotNavigation(dt, keys, mouseFree);
 
   // shortcuts
   if (keys) {
@@ -815,11 +841,7 @@ void Editor::updateEdit(float dt) {
         if (in.pressed(Key::R)) gizmo_ = GizmoMode::Scale;
       }
     }
-    if (in.pressed(Key::F) && !flying_ && reg_.valid(selected_)) {
-      const auto& so = reg_.get<scene::SceneObject>(selected_);
-      camera_.target = reg_.get<scene::Transform>(selected_).position + glm::vec3{0.0f, 0.5f * so.scale.y, 0.0f};
-      camera_.distance = std::clamp(4.0f + 2.0f * std::max({so.scale.x, so.scale.y, so.scale.z}), 4.0f, 40.0f);
-    }
+    if (in.pressed(Key::F) && !flying_) focusSelection();
   }
   if (!reg_.valid(selected_)) selected_ = ecs::kNullEntity;
 
@@ -851,8 +873,13 @@ void Editor::updateEdit(float dt) {
 
   // select tool: click to pick, drag to move along the ground (not when the click is on a handle)
   if (mouseFree && !alt && !gizmoHot_ && in.mousePressed(MouseButton::Left)) {
+    if (const nodes::NodeId marker = pickNodeMarker(mouse)) {  // a group / marker diamond: select, no drag
+      selectNode(marker);
+      return;
+    }
     const auto pick = scene::pickObject(reg_, ray, camera_.yawDeg);
     selected_ = pick ? pick->entity : ecs::kNullEntity;
+    syncSelection();
     if (pick) {
       const glm::vec3 pos = reg_.get<scene::Transform>(selected_).position;
       dragPlaneY_ = pos.y;
@@ -922,6 +949,7 @@ void Editor::render() {
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
+  if (mode_ == Mode::Edit) drawNodeMarkers();
   drawSelectedGizmo();
   const bool docked = showPanels_ && mode_ == Mode::Edit;
   if (docked) {
@@ -944,11 +972,11 @@ void Editor::drawUi() {
     drawToolPanel(ja);
     if (mode_ == Mode::Edit) {
       focus("###outliner");
-      drawOutliner(ja);
+      drawSceneDock(ja);
       focus(FastScenePanel::kWindowId);
       if (showFast_) fast_->draw(ja, &showFast_);
       focus("###details");
-      drawInspector(ja);
+      drawNodeInspector(ja);
       focus("###content");
       if (showContent_) drawContentBrowser(ja);
       focus(FileSystemPanel::kWindowId);
@@ -961,6 +989,7 @@ void Editor::drawUi() {
   drawStatusBar(ja);
   if (mode_ == Mode::Edit) drawNewCodeNotice(ja);
   drawFilePopups(ja);
+  if (mode_ == Mode::Edit) drawAddNodePopup(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
   if (mode_ == Mode::Edit) {
@@ -997,13 +1026,20 @@ void Editor::buildDefaultDocking() {
   ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
   ImGui::DockBuilderSetNodePos(root, vp->WorkPos);
   ImGui::DockBuilderSetNodeSize(root, vp->WorkSize);
+  // Godot-like: scene tree on the left (files below it), inspector on the right, the rest at the bottom
   ImGuiID view = root;
-  const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / vp->WorkSize.x, 0.15f, 0.5f), nullptr, &view);
+  const ImGuiID left = ImGui::DockBuilderSplitNode(view, ImGuiDir_Left, std::clamp(kLeftColumn / vp->WorkSize.x, 0.12f, 0.4f), nullptr, &view);
+  const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / vp->WorkSize.x, 0.15f, 0.45f), nullptr, &view);
   const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / vp->WorkSize.y, 0.15f, 0.5f), nullptr, &view);
-  for (const char* w : {"###tools", "###outliner", FastScenePanel::kWindowId, "###details"}) ImGui::DockBuilderDockWindow(w, right);
-  for (const char* w : {"###content", FileSystemPanel::kWindowId, Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  ImGuiID leftTop = left;
+  const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(leftTop, ImGuiDir_Down, 0.42f, nullptr, &leftTop);
+  for (const char* w : {"###outliner", "###tools"}) ImGui::DockBuilderDockWindow(w, leftTop);
+  for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
+  ImGui::DockBuilderDockWindow("###details", right);
+  if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
+  for (const char* w : {"###content", Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
   ImGui::DockBuilderFinish(root);
-  if (!focusPanel_) focusPanel_ = "###tools";  // the front tab on the right at start
+  if (!focusPanel_) focusPanel_ = "###outliner";  // the scene tree in front at start
   focusDelay_ = 3;
 }
 
@@ -1016,21 +1052,29 @@ ImVec4 Editor::gameViewRect() const {
   return ImVec4{vp->WorkPos.x, vp->WorkPos.y, vp->WorkSize.x, vp->WorkSize.y};
 }
 
+// Handles on the selected node (any 3D node: objects, groups, markers). They work on the node's
+// world transform; the object in the world follows through NodeWorld::push.
 void Editor::drawSelectedGizmo() {
   gizmoHot_ = false;
-  const bool show = mode_ == Mode::Edit && tool_ == Tool::Select && !flying_ && !dragging_ && reg_.valid(selected_);
+  nodes::Node* n = tree_.find(selNode_);
+  const bool show = mode_ == Mode::Edit && tool_ == Tool::Select && !flying_ && !dragging_ && n &&
+                    n->family() == nodes::Family::Spatial3D && n->parent();
   if (!show) {
     gizmoWasUsing_ = false;
     return;
   }
   const int w = window_.framebufferWidth(), h = window_.framebufferHeight();
   if (w <= 0 || h <= 0) return;
-  auto& t = reg_.get<scene::Transform>(selected_);
-  auto& so = reg_.get<scene::SceneObject>(selected_);
+  const nodes::Decomposed3D d = nodes::decompose3D(nodes::globalTransform3D(*n));
+  glm::vec3 pos = d.position, scale = d.scale;
+  float yaw = d.rotationDeg.y;
   const float grid = settings_.gridSnap ? settings_.gridSize : 0.0f;
   const GizmoResult r = drawGizmo(gizmo_, camera_.view(), camera_.projection(static_cast<float>(w) / static_cast<float>(h)),
-                                  camera_.orthographic, t.position, so.yawDeg, so.scale, grid);
-  if (r.changed) so.yawDeg = wrapDegrees(so.yawDeg);
+                                  camera_.orthographic, pos, yaw, scale, grid);
+  if (r.changed) {
+    nodes::setGlobalTransform3D(*n, nodes::compose3D(pos, {d.rotationDeg.x, wrapDegrees(yaw), d.rotationDeg.z}, scale));
+    world_.push(reg_, assets_, tree_);
+  }
   gizmoHot_ = r.hovered || r.using_;
   if (gizmoWasUsing_ && !r.using_) commitEdit();  // one undo step per drag
   gizmoWasUsing_ = r.using_;
@@ -1292,38 +1336,6 @@ void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
   ImGui::PopItemWidth();
 }
 
-void Editor::drawOutliner(bool ja) {
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 10}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
-  ImGui::SetNextWindowSize(ImVec2{kRightColumn, kOutlinerHeight}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin(T(ja, "アウトライナー###outliner", "Outliner###outliner"), nullptr, ImGuiWindowFlags_NoCollapse)) {
-    ImGui::End();  // another tab is in front
-    return;
-  }
-  ImGui::SetNextItemWidth(-1);
-  ImGui::InputTextWithHint("##filter", T(ja, "名前で絞り込む", "Search"), outlinerFilter_, sizeof(outlinerFilter_));
-  const std::string filter = outlinerFilter_;
-  const auto entities = scene::objectEntities(reg_);
-  ImGui::BeginChild("##list");
-  std::array<int, static_cast<std::size_t>(PrefabKind::Count)> counts{};
-  for (ecs::Entity e : entities) {
-    const auto& so = reg_.get<scene::SceneObject>(e);
-    const int n = ++counts[static_cast<std::size_t>(so.kind)];
-    const std::string name = std::string(label(ja, so.kind)) + " " + std::to_string(n);
-    if (!filter.empty() && name.find(filter) == std::string::npos) continue;
-    ImGui::PushID(static_cast<int>(e));
-    if (ImGui::Selectable(name.c_str(), e == selected_, ImGuiSelectableFlags_AllowDoubleClick)) {
-      selected_ = e;
-      tool_ = Tool::Select;
-      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) camera_.target = reg_.get<scene::Transform>(e).position;
-    }
-    if (e == selected_ && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
-    ImGui::PopID();
-  }
-  ImGui::EndChild();
-  ImGui::End();
-}
-
 void Editor::drawContentBrowser(bool ja) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   const float left = 10.0f, right = kRightColumn + 20.0f;
@@ -1385,89 +1397,6 @@ void Editor::drawContentBrowser(bool ja) {
   }
   if (shown == 0) ImGui::TextDisabled("%s", T(ja, "（ここにはまだファイルがありません）", "(no files here yet)"));
   ImGui::EndChild();
-  ImGui::End();
-}
-
-void Editor::drawInspector(bool ja) {
-  // a tab on the right (buildDefaultDocking); the sizes below are for when it is dragged out
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 20 + kOutlinerHeight}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
-  ImGui::SetNextWindowSize(ImVec2{kRightColumn, 400.0f}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin(T(ja, "詳細###details", "Details###details"), nullptr, ImGuiWindowFlags_NoCollapse)) {
-    ImGui::End();  // another tab is in front
-    return;
-  }
-
-  if (!reg_.valid(selected_)) {
-    ImGui::TextWrapped("%s", T(ja, "物をクリックすると、ここで位置・向き・大きさ・色を数字で変えられます。",
-                               "Click an object to edit its numbers here."));
-  } else {
-    auto& so = reg_.get<scene::SceneObject>(selected_);
-    auto& t = reg_.get<scene::Transform>(selected_);
-    ImGui::Text("%s", label(ja, so.kind));
-    ImGui::PushItemWidth(-90);
-    bool done = false;  // an edit finished this frame -> one undo step
-
-    ImGui::DragFloat3(T(ja, "位置 X Y Z", "Position"), glm::value_ptr(t.position), 0.05f, -scene::kWorldHalfExtent,
-                      scene::kWorldHalfExtent, "%.2f");
-    done |= ImGui::IsItemDeactivatedAfterEdit();
-    if (ImGui::SliderFloat(T(ja, "向き", "Yaw"), &so.yawDeg, -180.0f, 180.0f, "%.0f deg")) so.yawDeg = wrapDegrees(so.yawDeg);
-    done |= ImGui::IsItemDeactivatedAfterEdit();
-    if (ImGui::SmallButton("-45")) rotateSelected(-45.0f);
-    ImGui::SameLine();
-    if (ImGui::SmallButton("+45")) rotateSelected(45.0f);
-    ImGui::SameLine();
-    if (ImGui::SmallButton(T(ja, "0 に戻す", "Reset"))) {
-      so.yawDeg = 0.0f;
-      done = true;
-    }
-
-    glm::vec3 scale = so.scale;
-    if (ImGui::DragFloat3(T(ja, "大きさ", "Scale"), glm::value_ptr(scale), 0.02f, 0.05f, 40.0f, "%.2f")) {
-      if (uniformScale_) {
-        // the axis that changed decides the ratio for all three
-        int changed = 0;
-        for (int i = 0; i < 3; ++i)
-          if (scale[i] != so.scale[i]) changed = i;
-        const float ratio = so.scale[changed] > 0.0f ? scale[changed] / so.scale[changed] : 1.0f;
-        scale = so.scale * ratio;
-      }
-      so.scale = glm::max(scale, glm::vec3{0.05f});
-    }
-    done |= ImGui::IsItemDeactivatedAfterEdit();
-    ImGui::Checkbox(T(ja, "縦横の比率を保つ", "Keep proportions"), &uniformScale_);
-
-    ImGui::ColorEdit4(T(ja, "色", "Color"), glm::value_ptr(so.color), ImGuiColorEditFlags_AlphaBar);
-    done |= ImGui::IsItemDeactivatedAfterEdit();
-    if (auto* v = reg_.tryGet<scene::PostVolume>(selected_)) drawVolumeInspector(ja, *v, done);
-    if (auto* l = reg_.tryGet<scene::Light>(selected_)) drawLightInspector(ja, *l, done);
-    ImGui::PopItemWidth();
-    if (done) commitEdit();
-
-    ImGui::Spacing();
-    if (ImGui::Button(T(ja, "複製 (Ctrl+D)", "Duplicate (Ctrl+D)"))) duplicateSelected();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(so.kind == PrefabKind::Player);
-    if (ImGui::Button(T(ja, "削除 (Del)", "Delete (Del)"))) deleteSelected();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button(T(ja, "見る (F)", "Focus (F)"))) camera_.target = t.position;
-  }
-
-  if (ImGui::CollapsingHeader(T(ja, "カメラと速さの数値", "Camera & speed"))) {
-    ImGui::PushItemWidth(-110);
-    ImGui::SliderFloat(T(ja, "カメラの向き", "Yaw"), &camera_.yawDeg, -180.0f, 180.0f, "%.0f deg");
-    ImGui::SliderFloat(T(ja, "見下ろす角度", "Pitch"), &camera_.pitchDeg, 15.0f, 89.0f, "%.0f deg");
-    ImGui::SliderFloat(T(ja, "カメラの距離", "Distance"), &camera_.distance, 4.0f, 60.0f, "%.1f m");
-    ImGui::Checkbox(T(ja, "平行投影（遠近なし）", "Orthographic"), &camera_.orthographic);
-    if (camera_.orthographic) ImGui::SliderFloat(T(ja, "映す高さ", "Ortho height"), &camera_.orthoHeight, 4.0f, 60.0f, "%.1f m");
-    else ImGui::SliderFloat(T(ja, "画角", "FOV"), &camera_.fovDeg, 15.0f, 90.0f, "%.0f deg");
-    ImGui::SliderFloat(T(ja, "追いかける速さ", "Follow"), &settings_.followSharpness, 1.0f, 30.0f, "%.1f");
-    ImGui::SliderFloat(T(ja, "歩く速さ", "Walk speed"), &settings_.playerSpeed, 1.0f, 15.0f, "%.1f m/s");
-    ImGui::SliderFloat(T(ja, "走る倍率", "Run x"), &settings_.playerRunMultiplier, 1.0f, 3.0f, "%.1f");
-    ImGui::PopItemWidth();
-    ImGui::TextDisabled("%s", T(ja, "これらの数値もシーンと一緒に保存されます。", "Saved with the scene."));
-  }
   ImGui::End();
 }
 
