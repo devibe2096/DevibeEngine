@@ -111,6 +111,11 @@ constexpr const char* kHelp =
     "  get パス プロパティ        プロパティを見る\n"
     "  reparent パス 親 / remove パス   親を変える / 消す\n"
     "  expect nodes N / expect prop パス プロパティ 値   （テスト用）\n"
+    "  view 2d / view 3d          2D ビュー（2D と UI）/ 3D ビューにする\n"
+    "  rect パス                  UI の部品の四角（画面 1280x720 での位置と大きさ）\n"
+    "  expect rect パス x y 幅 高さ   （テスト用）\n"
+    "  uiclick パス               プレイ中に UI のボタンを押す\n"
+    "  modules                    入っているモジュール（2d, ui ...）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

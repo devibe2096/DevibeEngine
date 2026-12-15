@@ -53,6 +53,10 @@ void CanvasRenderer::draw(const std::vector<CanvasLayer*>& layersIn, const Compo
   for (const CanvasLayer* l : layers) {
     if (l && l->visible) l->buildDrawList(list_, catalog, font);
   }
+  submit(list_, font);
+}
+
+void CanvasRenderer::submit(const DrawList& list, FontAtlas& font) {
   if (!fontTexture_.valid()) {
     render::TextureDesc d;
     d.width = FontAtlas::kSize;
@@ -73,10 +77,10 @@ void CanvasRenderer::draw(const std::vector<CanvasLayer*>& layersIn, const Compo
       renderer_.updateTexture(fontTexture_, x, y, w, h, part.data());
     }
   }
-  for (const DrawCommand& c : list_.commands) {
+  for (const DrawCommand& c : list.commands) {
     render::OverlayBatch b;
-    b.vertices = list_.vertices;
-    b.indices = std::span<const std::uint32_t>(list_.indices).subspan(c.firstIndex, c.indexCount);
+    b.vertices = list.vertices;
+    b.indices = std::span<const std::uint32_t>(list.indices).subspan(c.firstIndex, c.indexCount);
     b.clip = c.clip;
     if (c.source == DrawCommand::Source::Font) b.texture = fontTexture_;
     if (c.source == DrawCommand::Source::Image) {

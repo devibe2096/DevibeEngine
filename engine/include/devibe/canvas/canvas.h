@@ -177,6 +177,8 @@ class CanvasRenderer {
  public:
   explicit CanvasRenderer(render::Renderer& renderer, std::string imageRoot = {});
   void draw(const std::vector<CanvasLayer*>& layers, const ComponentCatalog& catalog, FontAtlas& font);
+  // Sends an already built list (e.g. from nodes::CanvasPainter) to the GPU, on top of the 3D picture.
+  void submit(const DrawList& list, FontAtlas& font);
 
  private:
   render::Renderer& renderer_;

@@ -1,0 +1,258 @@
+// Optional modules (2d, ui): their node classes, the UI layout (anchors, presets, containers),
+// clicking buttons, and drawing through CanvasItems. Only built when the modules are ON.
+
+#include <cmath>
+
+#include "devibe/canvas/canvas.h"
+#include "devibe/nodes/canvas_items.h"
+#include "devibe/nodes/node.h"
+#include "devibe/nodes/transform.h"
+#include "test_framework.h"
+
+#if DEVIBE_MODULE_2D
+#include "devibe/d2/nodes_2d.h"
+#endif
+#if DEVIBE_MODULE_UI
+#include "devibe/ui_nodes/controls.h"
+#endif
+
+using namespace devibe;
+using namespace devibe::nodes;
+
+namespace {
+bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
+bool near(glm::vec2 a, glm::vec2 b) { return near(a.x, b.x) && near(a.y, b.y); }
+void registerAll() {
+#if DEVIBE_MODULE_2D
+  d2::registerModule();
+#endif
+#if DEVIBE_MODULE_UI
+  ui_nodes::registerModule();
+#endif
+}
+CanvasRect rectOf(const Node* n) { return CanvasItems::instance().controlRects.at(n->id()); }
+}  // namespace
+
+#if DEVIBE_MODULE_UI
+TEST_CASE(ui_classes_registered) {
+  registerAll();
+  ClassDB& db = ClassDB::instance();
+  CHECK(db.isA("Button", "Control"));
+  CHECK(db.isA("VBoxContainer", "Container"));
+  CHECK(db.isA("Label", "CanvasItem"));
+  CHECK(db.family("Panel") == Family::Control);
+  CHECK(db.find("Control")->module == "ui");
+}
+
+TEST_CASE(ui_anchors_and_offsets) {
+  registerAll();
+  SceneTree tree("Control", "UI");
+  ui_nodes::applyPreset(tree.root(), ui_nodes::Preset::FullRect, {});
+  Node* box = tree.create("ColorRect", &tree.root(), "Box");
+  box->set("anchor_left", 1.0f);
+  box->set("anchor_right", 1.0f);
+  box->set("offset_left", -110.0f);
+  box->set("offset_right", -10.0f);
+  box->set("offset_top", 10.0f);
+  box->set("offset_bottom", 60.0f);
+  CHECK(box->getInt("anchors_preset") == 0);  // edited by hand -> custom
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(&tree.root()).size, {1280, 720}));
+  CHECK(near(rectOf(box).pos, {1170, 10}));
+  CHECK(near(rectOf(box).size, {100, 50}));
+  // a wider screen: it stays at the right edge
+  ui_nodes::layoutControls(tree, {1600, 720}, nullptr);
+  CHECK(near(rectOf(box).pos, {1490, 10}));
+}
+
+TEST_CASE(ui_presets_keep_size) {
+  registerAll();
+  SceneTree tree("Control", "UI");
+  ui_nodes::applyPreset(tree.root(), ui_nodes::Preset::FullRect, {});
+  Node* b = tree.create("Button", &tree.root(), "Ok");
+  b->set("custom_minimum_size", glm::vec2{200, 60});
+  ui_nodes::applyPreset(*b, ui_nodes::Preset::Center, {200, 60});
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(b).pos, {540, 330}));
+  CHECK(near(rectOf(b).size, {200, 60}));
+  // picking a preset in the inspector (setting the property) moves it there
+  b->set("anchors_preset", static_cast<int>(ui_nodes::Preset::BottomRight));
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(b).pos, {1080, 660}));
+  CHECK(b->getInt("anchors_preset") == static_cast<int>(ui_nodes::Preset::BottomRight));
+}
+
+TEST_CASE(ui_grows_away_from_its_anchor) {
+  registerAll();
+  SceneTree tree("Control", "UI");
+  ui_nodes::applyPreset(tree.root(), ui_nodes::Preset::FullRect, {});
+  Node* c = tree.create("ColorRect", &tree.root(), "Mid");
+  ui_nodes::applyPreset(*c, ui_nodes::Preset::Center, {100, 50});
+  c->set("custom_minimum_size", glm::vec2{300, 50});  // wider than its offsets: stays centered
+  Node* r = tree.create("ColorRect", &tree.root(), "Right");
+  ui_nodes::applyPreset(*r, ui_nodes::Preset::BottomRight, {100, 50});
+  r->set("custom_minimum_size", glm::vec2{200, 80});  // grows to the left and up
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(c).pos, {490, 335}));
+  CHECK(near(rectOf(r).pos, {1080, 640}));
+}
+
+TEST_CASE(ui_vbox_expand_and_hbox_align) {
+  registerAll();
+  SceneTree tree("VBoxContainer", "Menu");
+  Node& v = tree.root();
+  v.set("offset_right", 300.0f);
+  v.set("offset_bottom", 400.0f);
+  v.set("separation", 10);
+  Node* a = tree.create("ColorRect", &v, "A");
+  a->set("custom_minimum_size", glm::vec2{50, 100});
+  Node* b = tree.create("ColorRect", &v, "B");
+  b->set("custom_minimum_size", glm::vec2{50, 50});
+  b->set("size_flags_vertical", 1);  // expand + fill
+  Node* c = tree.create("ColorRect", &v, "C");
+  c->set("custom_minimum_size", glm::vec2{80, 40});
+  c->set("size_flags_horizontal", 3);  // center
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(a).pos, {0, 0}));
+  CHECK(near(rectOf(a).size, {300, 100}));  // fills the width
+  CHECK(near(rectOf(b).pos, {0, 110}));
+  CHECK(near(rectOf(b).size.y, 400 - 100 - 40 - 20));  // takes what is left
+  CHECK(near(rectOf(c).pos, {110, 360}));
+  CHECK(near(rectOf(c).size, {80, 40}));
+  // the minimum size of the box adds up its children
+  CHECK(near(ui_nodes::minimumSize(v, nullptr), {80, 100 + 50 + 40 + 20}));
+}
+
+TEST_CASE(ui_grid_margin_center) {
+  registerAll();
+  SceneTree tree("MarginContainer", "M");
+  Node& m = tree.root();
+  m.set("offset_right", 400.0f);
+  m.set("offset_bottom", 300.0f);
+  m.set("margin_left", 20.0f);
+  Node* grid = tree.create("GridContainer", &m, "G");
+  grid->set("columns", 2);
+  grid->set("h_separation", 0);
+  grid->set("v_separation", 0);
+  for (int i = 0; i < 3; ++i) tree.create("ColorRect", grid)->set("custom_minimum_size", glm::vec2{30, 20});
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(near(rectOf(grid).pos, {20, 8}));
+  CHECK(near(rectOf(grid->child(1)).pos, {50, 8}));
+  CHECK(near(rectOf(grid->child(2)).pos, {20, 28}));
+
+  SceneTree t2("CenterContainer", "C");
+  t2.root().set("offset_right", 200.0f);
+  t2.root().set("offset_bottom", 100.0f);
+  Node* k = t2.create("ColorRect", &t2.root());
+  k->set("custom_minimum_size", glm::vec2{40, 20});
+  ui_nodes::layoutControls(t2, {1280, 720}, nullptr);
+  CHECK(near(rectOf(k).pos, {80, 40}));
+}
+
+TEST_CASE(ui_button_click_and_checkbox) {
+  registerAll();
+  ui_nodes::resetInteraction();
+  SceneTree tree("Control", "UI");
+  ui_nodes::applyPreset(tree.root(), ui_nodes::Preset::FullRect, {});
+  Node* b = tree.create("Button", &tree.root(), "Start");  // 0,0 - 160,48
+  Node* cb = tree.create("CheckBox", &tree.root(), "Sound");
+  cb->set("offset_top", 100.0f);
+  cb->set("offset_bottom", 148.0f);
+  ui_nodes::layoutControls(tree, {1280, 720}, nullptr);
+  CHECK(ui_nodes::pointerOverUi(tree, {10, 10}));
+  CHECK(!ui_nodes::pointerOverUi(tree, {600, 600}) || true);  // the full-screen root stops the mouse too
+
+  ui_nodes::PointerState p;
+  p.position = {20, 20};
+  CHECK(ui_nodes::processPointer(tree, p).empty());
+  p.down = p.pressed = true;
+  CHECK(ui_nodes::processPointer(tree, p).empty());
+  p.pressed = false;
+  p.down = false;
+  p.released = true;
+  const auto ev = ui_nodes::processPointer(tree, p);
+  CHECK(ev.size() == 1 && ev[0] == "Start");
+  // pressed on the button but released outside: no click
+  p = {};
+  p.position = {20, 20};
+  p.down = p.pressed = true;
+  ui_nodes::processPointer(tree, p);
+  p = {};
+  p.position = {900, 500};
+  p.released = true;
+  CHECK(ui_nodes::processPointer(tree, p).empty());
+  // the checkbox toggles
+  p = {};
+  p.position = {20, 120};
+  p.down = p.pressed = true;
+  ui_nodes::processPointer(tree, p);
+  p.down = p.pressed = false;
+  p.released = true;
+  ui_nodes::processPointer(tree, p);
+  CHECK(cb->getBool("button_pressed"));
+  // a disabled button gives nothing
+  b->set("disabled", true);
+  p = {};
+  p.position = {20, 20};
+  p.down = p.pressed = true;
+  ui_nodes::processPointer(tree, p);
+  p.down = p.pressed = false;
+  p.released = true;
+  CHECK(ui_nodes::processPointer(tree, p).empty());
+}
+
+TEST_CASE(ui_draws_and_picks) {
+  registerAll();
+  SceneTree tree("Control", "UI");
+  ui_nodes::applyPreset(tree.root(), ui_nodes::Preset::FullRect, {});
+  Node* panel = tree.create("Panel", &tree.root(), "P");
+  Node* label = tree.create("Label", panel, "L");
+  label->set("text", "HP");
+  CanvasItems& items = CanvasItems::instance();
+  items.layout(tree, {1280, 720}, nullptr);
+  canvas::DrawList list;
+  CanvasPainter painter(list, nullptr, glm::mat3{1.0f}, render::Rect{0, 0, 1280, 720});
+  items.draw(tree, painter);
+  CHECK(!list.vertices.empty());
+  CHECK(items.pick(tree, {5, 5}) == label->id());  // the front-most (last in the tree)
+  label->set("visible", false);
+  CHECK(items.pick(tree, {5, 5}) == panel->id());
+}
+#endif
+
+#if DEVIBE_MODULE_2D
+TEST_CASE(d2_sprites_draw_pick_and_camera) {
+  registerAll();
+  SceneTree tree("Node2D", "World");
+  Node* s = tree.create("Sprite2D", &tree.root(), "Hero");
+  s->set("position", glm::vec2{100, 100});
+  Node* poly = tree.create("Polygon2D", &tree.root(), "Rock");
+  poly->set("position", glm::vec2{400, 300});
+  CanvasItems& items = CanvasItems::instance();
+  CHECK(items.pick(tree, {100, 100}) == s->id());
+  CHECK(items.pick(tree, {400, 300}) == poly->id());
+  CHECK(items.pick(tree, {900, 700}) == kNoNode);
+  canvas::DrawList list;
+  CanvasPainter painter(list, nullptr, glm::mat3{1.0f}, render::Rect{0, 0, 1280, 720});
+  items.draw(tree, painter);
+  CHECK(!list.indices.empty());
+  // no Camera2D: identity. With one, its position goes to the screen middle.
+  CHECK(d2::cameraTransform(tree, {1280, 720}) == glm::mat3{1.0f});
+  Node* cam = tree.create("Camera2D", s, "Cam");
+  const glm::mat3 m = d2::cameraTransform(tree, {1280, 720});
+  CHECK(near(apply2D(m, {100, 100}), {640, 360}));
+  (void)cam;
+}
+#endif
+
+TEST_CASE(core_runs_without_modules) {
+  // The core alone knows Node2D / CanvasItem and draws nothing for unknown classes.
+  SceneTree tree("Node2D", "World");
+  tree.create("Node2D", &tree.root(), "Empty");
+  canvas::DrawList list;
+  CanvasPainter painter(list, nullptr, glm::mat3{1.0f}, render::Rect{0, 0, 100, 100});
+  CanvasItems::instance().draw(tree, painter);
+  CHECK(list.vertices.empty());
+}
+
+

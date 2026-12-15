@@ -1,0 +1,31 @@
+#pragma once
+// The one place where the editor touches optional modules (2d, ui ...). Everything else in the
+// editor works with any node class through ClassDB / CanvasItems, so turning a module off with
+// -DDEVIBE_MODULE_<NAME>=OFF only changes this file's #if branches (docs/modules.md).
+
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "devibe/nodes/node.h"
+
+namespace sandbox_modules {
+
+// Registers the node classes of every built module (call once, before loading scenes).
+void registerAll();
+// Names of the built modules, for the console and the About text.
+std::vector<std::string> enabledNames();
+// The 2D camera in play (2d module), identity without it.
+glm::mat3 camera2D(const devibe::nodes::SceneTree& tree, glm::vec2 viewport);
+
+// Mouse on the game UI in play (ui module). Returns the names of clicked buttons / checkboxes.
+struct Pointer {
+  glm::vec2 position{0.0f};  // canvas units
+  bool down = false, pressed = false, released = false;
+};
+std::vector<std::string> uiPointer(devibe::nodes::SceneTree& tree, const Pointer& p);
+bool pointerOverUi(const devibe::nodes::SceneTree& tree, glm::vec2 position);
+void resetUi();
+
+}  // namespace sandbox_modules

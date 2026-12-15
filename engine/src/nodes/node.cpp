@@ -78,11 +78,15 @@ void Node::set(const std::string& prop, Value v) {
       if (it != values_.end()) {
         values_.erase(it);
         ++revision_;
+        if (p->onChanged) p->onChanged(*this);
       }
       return;
     }
     if (it != values_.end() && it->second == conv) return;
     values_[prop] = std::move(conv);
+    ++revision_;
+    if (p->onChanged) p->onChanged(*this);
+    return;
   } else {
     auto it = values_.find(prop);
     if (it != values_.end() && it->second == v) return;
@@ -353,7 +357,7 @@ struct TreeJson {
         if (valueFromJson(v, ClassDB::instance().property(n->type_, k), val)) n->values_[k] = std::move(val);
       }
     }
-    if (j.contains("data") && j["data"].is_object()) n->payload = j["data"].dump();
+    if (j.contains("data") && j["data"].is_object()) n->payload = j["data"].dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (j.contains("children") && j["children"].is_array()) {
       for (const json& cj : j["children"]) {
         auto c = read(tree, cj, keepIds, depth + 1);
@@ -372,7 +376,7 @@ std::string SceneTree::toJson() const {
   j["format"] = "devibe-nodes";
   j["version"] = 1;
   j["root"] = TreeJson::write(*root_, true);
-  return j.dump(1);
+  return j.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 bool SceneTree::fromJson(const std::string& text, std::string* error) {
@@ -404,7 +408,7 @@ std::string SceneTree::branchToJson(NodeId id) const {
   json j;
   j["format"] = "devibe-branch";
   j["node"] = TreeJson::write(*n, false);
-  return j.dump();
+  return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 Node* SceneTree::pasteBranch(const std::string& text, Node* parent, int index) {

@@ -104,6 +104,16 @@ void Editor::initNewNode(nodes::Node& n) {
     scene::writeObjectToNode(n, o);
   } else if (n.family() == nodes::Family::Spatial3D) {
     nodes::setGlobalPosition3D(n, spot);
+  } else if (n.family() == nodes::Family::Canvas2D) {
+    // the middle of the 2D view (or of the game screen)
+    const ImVec4 v = gameViewRect();
+    const glm::vec2 c = view2D_ ? screenToCanvas({v.x + v.z * 0.5f, v.y + v.w * 0.5f}) : nodes::kBaseViewport * 0.5f;
+    nodes::setGlobalPosition2D(n, glm::round(c));
+  } else if (n.family() == nodes::Family::Control && !(n.parent() && n.parent()->family() == nodes::Family::Control)) {
+    // a UI root: the whole game screen, like a new Godot UI scene
+    if (n.isA("Container") || n.type() == "Control") {
+      n.set("anchors_preset", 16);  // full rect
+    }
   }
   if (initNodeHook_) initNodeHook_(n);  // modules (2D, UI) place their nodes
 }

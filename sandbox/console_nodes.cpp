@@ -17,7 +17,9 @@
 
 #include "console.h"
 #include "devibe/nodes/transform.h"
+#include "devibe/nodes/canvas_items.h"
 #include "editor.h"
+#include "modules.h"
 
 namespace devibe::app {
 
@@ -207,6 +209,63 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     }
     if (!same) return fail(n->path() + "." + a[3] + " = " + valueText(have) + "（期待 " + valueText(want) + "）");
     print("OK: " + n->path() + "." + a[3] + " = " + valueText(have));
+    return true;
+  }
+  if (c == "modules") {
+    std::string list;
+    for (const std::string& m : sandbox_modules::enabledNames()) list += (list.empty() ? "" : ", ") + m;
+    print("入っているモジュール: " + (list.empty() ? std::string("（なし）") : list));
+    return true;
+  }
+  if (c == "view") {
+    if (a.size() < 2 || (a[1] != "2d" && a[1] != "3d")) return fail("使い方: view 2d / view 3d");
+    ed.setView2D(a[1] == "2d");
+    print(a[1] == "2d" ? "2D ビュー" : "3D ビュー");
+    return true;
+  }
+  // The rectangle of a UI control (canvas units, after layout for the game screen 1280x720).
+  if (c == "rect" || (c == "expect" && a.size() >= 7 && a[1] == "rect")) {
+    const bool expect = c == "expect";
+    const std::string& path = expect ? a[2] : (a.size() >= 2 ? a[1] : std::string{});
+    nodes::Node* n = nodeAt(path);
+    if (!n) return fail("見つかりません: " + path);
+    nodes::CanvasItems& items = nodes::CanvasItems::instance();
+    items.layout(ed.tree_, nodes::kBaseViewport, &ed.uiFont_);
+    auto it = items.controlRects.find(n->id());
+    if (it == items.controlRects.end()) return fail(path + " は UI の部品ではありません");
+    const nodes::CanvasRect r = it->second;
+    std::ostringstream text;
+    text << r.pos.x << " " << r.pos.y << " " << r.size.x << " " << r.size.y;
+    if (expect) {
+      const float want[4] = {std::strtof(a[3].c_str(), nullptr), std::strtof(a[4].c_str(), nullptr),
+                             std::strtof(a[5].c_str(), nullptr), std::strtof(a[6].c_str(), nullptr)};
+      const float have[4] = {r.pos.x, r.pos.y, r.size.x, r.size.y};
+      for (int i = 0; i < 4; ++i)
+        if (std::abs(want[i] - have[i]) > 0.5f) return fail(path + " の四角が違います: " + text.str());
+      print("OK: " + path + " の四角 = " + text.str());
+    } else {
+      print(path + " の四角（左上 x y・幅・高さ）= " + text.str());
+    }
+    return true;
+  }
+  // Clicks a UI control in play like the mouse would (press and release in its middle).
+  if (c == "uiclick") {
+    if (a.size() < 2) return fail("使い方: uiclick パス（プレイ中）");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    nodes::CanvasItems& items = nodes::CanvasItems::instance();
+    items.layout(ed.tree_, nodes::kBaseViewport, &ed.uiFont_);
+    auto it = items.controlRects.find(n->id());
+    if (it == items.controlRects.end()) return fail(a[1] + " は UI の部品ではありません");
+    sandbox_modules::Pointer p;
+    p.position = it->second.pos + it->second.size * 0.5f;
+    p.down = p.pressed = true;
+    sandbox_modules::uiPointer(ed.tree_, p);
+    p.down = p.pressed = false;
+    p.released = true;
+    const auto clicked = sandbox_modules::uiPointer(ed.tree_, p);
+    if (clicked.empty()) return fail(a[1] + " は押せませんでした（隠れている・使えない・ボタンでない）");
+    for (const std::string& name : clicked) print("押されました: " + name);
     return true;
   }
   handled = false;

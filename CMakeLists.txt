@@ -17,8 +17,10 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(DevibeSanitizers)   # must come before dependencies so they get instrumented too
 include(DevibeWarnings)
 include(DevibeDependencies)
+include(DevibeModules)
 
 add_subdirectory(engine)
+add_subdirectory(engine/modules)
 add_subdirectory(sandbox)
 
 if(DEVIBE_BUILD_TESTS)

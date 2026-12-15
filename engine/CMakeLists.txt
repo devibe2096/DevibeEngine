@@ -27,7 +27,8 @@ add_library(devibe_core STATIC
   src/render/post_process.cpp
   src/nodes/class_db.cpp
   src/nodes/node.cpp
-  src/nodes/transform.cpp)
+  src/nodes/transform.cpp
+  src/nodes/canvas_items.cpp)
 target_include_directories(devibe_core PUBLIC include)
 target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb nlohmann_json::nlohmann_json)
 target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS GLM_ENABLE_EXPERIMENTAL)

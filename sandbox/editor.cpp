@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "modules.h"
 
 #include "devibe/nodes/transform.h"
 
@@ -85,6 +86,7 @@ bool toggleButton(const char* text, bool active, ImVec2 size = ImVec2{0, 0}) {
 Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
                fs::path engineRoot, project::Project project)
     : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(engineRoot)), project_(std::move(project)) {
+  sandbox_modules::registerAll();  // 2D / UI node classes (optional modules)
   sceneDir_ = project_.scenesDir();
   assets_ = scene::createSceneAssets(renderer_);
   scene::createGround(reg_, assets_);
@@ -452,6 +454,10 @@ void Editor::applyUndoState(const std::string& state) {
 
 void Editor::selectNode(nodes::NodeId id) {
   selNode_ = tree_.find(id) ? id : nodes::kNoNode;
+  if (const nodes::Node* n = tree_.find(selNode_); n && mode_ == Mode::Edit) {
+    if (isCanvasNode(*n)) setView2D(true);
+    else if (n->family() == nodes::Family::Spatial3D) setView2D(false);
+  }
   selected_ = world_.entityOf(selNode_);
   lastSelNode_ = selNode_;
   lastSelEntity_ = selected_;
@@ -618,6 +624,7 @@ void Editor::update(float dt) {
   syncWorld();  // inspector / gizmo edits of last frame -> world, world moves -> nodes
   if (mode_ == Mode::Play) {
     updateHud();
+    updateGameUi();
     updatePlay(dt);
   } else {
     updateEdit(dt);
@@ -810,7 +817,9 @@ void Editor::updateEdit(float dt) {
   //   F: focus the selection / numpad-like keys are on the corner axes (click a ball)
   const glm::vec2 mouse{in.mouseX(), in.mouseY()};
   const bool alt = in.down(Key::LeftAlt);
-  updateGodotNavigation(dt, keys, mouseFree);
+  if (keys && ctrl && in.pressed(Key::F1)) setView2D(true);
+  if (keys && ctrl && in.pressed(Key::F2)) setView2D(false);
+  if (!view2D_) updateGodotNavigation(dt, keys, mouseFree);
 
   // shortcuts
   if (keys) {
@@ -841,9 +850,14 @@ void Editor::updateEdit(float dt) {
         if (in.pressed(Key::R)) gizmo_ = GizmoMode::Scale;
       }
     }
-    if (in.pressed(Key::F) && !flying_) focusSelection();
+    if (in.pressed(Key::F) && !flying_ && !view2D_) focusSelection();
   }
   if (!reg_.valid(selected_)) selected_ = ecs::kNullEntity;
+  if (view2D_) {
+    ghost_.reset();
+    updateView2D(keys, mouseFree);
+    return;
+  }
 
   const glm::vec2 size{in.windowWidth(), in.windowHeight()};
   const float aspect = size.y > 0.0f ? size.x / size.y : 1.0f;
@@ -917,6 +931,12 @@ void Editor::render() {
   const int fbh = window_.framebufferHeight();
   if (fbw <= 0 || fbh <= 0) return;
   const float aspect = static_cast<float>(fbw) / static_cast<float>(fbh);
+  if (mode_ == Mode::Edit && view2D_) {  // the 2D view: no 3D picture, a dark canvas like Godot
+    renderer_.beginFrame(fbw, fbh, glm::vec4{0.16f, 0.17f, 0.19f, 1.0f});
+    renderCanvas(fbw, fbh);
+    renderer_.endFrame();
+    return;
+  }
   renderer_.beginFrame(fbw, fbh, glm::vec4{0.66f, 0.80f, 0.92f, 1.0f});
   renderer_.setViewProjection(camera_.projection(aspect) * camera_.view());
   // post process volumes: what applies where the camera looks (the player, or the edit focus)
@@ -936,6 +956,7 @@ void Editor::render() {
   }
   if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
   if (mode_ == Mode::Play) {
+    renderCanvas(fbw, fbh);  // 2D nodes and game UI of the scene tree
     hud_.layout(glm::vec2{static_cast<float>(fbw), static_cast<float>(fbh)}, uiCatalog_, &uiFont_);
     uiRenderer_->draw({&hud_}, uiCatalog_, uiFont_);
   }
@@ -949,8 +970,8 @@ void Editor::render() {
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
-  if (mode_ == Mode::Edit) drawNodeMarkers();
-  drawSelectedGizmo();
+  if (mode_ == Mode::Edit && !view2D_) drawNodeMarkers();
+  if (!view2D_) drawSelectedGizmo();
   const bool docked = showPanels_ && mode_ == Mode::Edit;
   if (docked) {
     if (!dockBuilt_) buildDefaultDocking();
@@ -992,7 +1013,8 @@ void Editor::drawUi() {
   if (mode_ == Mode::Edit) drawAddNodePopup(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
-  if (mode_ == Mode::Edit) {
+  drawViewSwitch(ja);
+  if (mode_ == Mode::Edit && !view2D_) {
     // corner axes, bottom right above the status bar
     // bottom right of the game view (left of the right-hand tabs, above the bottom tabs)
     const ImVec4 view = gameViewRect();

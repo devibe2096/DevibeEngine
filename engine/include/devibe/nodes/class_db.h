@@ -9,6 +9,7 @@
 // Later, for an Unreal-like "actor + components" view, a component is just a child node whose
 // class has family Component: the inspector can show those children's properties under the actor.
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,8 @@ struct PropertyInfo {
   std::string filter;   // Hint::File
   std::string group;    // the inspector puts properties of one group under one heading
   std::string labelJa;  // shown in the inspector when the UI is Japanese (empty = name)
+  // Called by Node::set after the value really changed (e.g. an anchor preset moves the anchors).
+  std::function<void(class Node&)> onChanged;
 };
 
 // How a node lives in the editor: which view shows it and how it is moved.

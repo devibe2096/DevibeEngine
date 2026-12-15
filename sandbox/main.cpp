@@ -71,6 +71,17 @@
 #include "devibe/project/project.h"
 #include "devibe/project/editor_panels.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 using namespace devibe;
 using devibe::app::sendOutputToLogFileIfNoConsole;
 using platform::Key;
@@ -821,7 +832,31 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   return ok ? 0 : 1;
 }
 
+#ifdef _WIN32
+// The command line as UTF-8 (argv is in the ANSI code page, which breaks Japanese in --run "...").
+std::vector<std::string> utf8Arguments() {
+  std::vector<std::string> out;
+  int n = 0;
+  if (wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n)) {
+    for (int i = 0; i < n; ++i) {
+      const int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
+      std::string s(static_cast<std::size_t>(std::max(0, len - 1)), '\0');
+      if (len > 1) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, s.data(), len, nullptr, nullptr);
+      out.push_back(std::move(s));
+    }
+    LocalFree(w);
+  }
+  return out;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  const std::vector<std::string> wideArgs = utf8Arguments();
+  std::vector<char*> utf8Argv;
+  for (const std::string& a : wideArgs) utf8Argv.push_back(const_cast<char*>(a.c_str()));
+  if (static_cast<int>(utf8Argv.size()) == argc) argv = utf8Argv.data();
+#endif
   const Options opt = parseOptions(argc, argv);
   const fs::path root = findProjectRoot(opt, argv[0]);
 

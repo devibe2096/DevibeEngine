@@ -19,6 +19,7 @@
 #include "devibe/canvas/canvas.h"
 #include "devibe/canvas/font.h"
 #include "devibe/core/ecs.h"
+#include "devibe/nodes/canvas_items.h"
 #include "devibe/nodes/node.h"
 #include "devibe/project/project.h"
 #include "devibe/scene/camera.h"
@@ -100,6 +101,10 @@ class Editor {
   void selectNode(nodes::NodeId id);
   scene::NodeWorld& nodeWorld() { return world_; }
   void commitForTest() { commitEdit(); }
+  void setView2D(bool on);
+  bool view2D() const { return view2D_; }
+  glm::vec2 screenToCanvas(glm::vec2 windowPixels) const;
+  int uiClicks() const { return uiClicks_; }
   scene::OrbitCamera& camera() { return camera_; }
   const scene::SceneSettings& settings() const { return settings_; }
   std::vector<scene::ObjectData> objects() { return scene::collectObjects(reg_); }
@@ -199,6 +204,26 @@ class Editor {
   void updateGodotNavigation(float dt, bool keys, bool mouseFree);  // view_nav.cpp
   void focusSelection();
   enum class Drag3D { None, Orbit, Pan, Zoom } navDrag_ = Drag3D::None;
+  // 2D view (view_2d.cpp), like Godot's 2D workspace: 2D nodes and UI controls
+  bool view2D_ = false;
+  bool view2DTouched_ = false;  // moved or zoomed by hand (else it follows the view size)
+  ImVec4 lastFitRect_{0, 0, 0, 0};
+  glm::vec2 pan2D_{0.0f};  // window pixels of the canvas origin
+  float zoom2D_ = 0.5f;
+  enum class Drag2D { None, Pan, Move } drag2D_ = Drag2D::None;
+  glm::vec2 drag2DStart_{0.0f}, drag2DLast_{0.0f}, drag2DOrigPos_{0.0f};
+  glm::vec4 drag2DOrigOffsets_{0.0f};
+  bool drag2DMoved_ = false;
+  canvas::DrawList canvasList_;
+  int uiClicks_ = 0;
+  static bool isCanvasNode(const nodes::Node& n);
+  void updateView2D(bool keys, bool mouseFree);
+  glm::mat3 view2DMatrix() const;  // canvas units -> window pixels
+  void frame2D(const nodes::CanvasRect& r);
+  void focus2D();
+  void renderCanvas(int fbw, int fbh);
+  void updateGameUi();
+  void drawViewSwitch(bool ja);
   void drawSelectedGizmo();  // turn the view, the eye stays where it is
  public:
   GizmoMode gizmoMode() const { return gizmo_; }

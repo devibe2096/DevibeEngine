@@ -54,6 +54,15 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `screenshot ファイル.png` | 画面を保存 |
 | `export [フォルダー]` | 他のエンジン向けに書き出す |
 | `expect count N` | 物の数が N でなければ失敗（テスト用） |
+| `tree` / `classes` | ノードの木 / 足せるノードの種類（モジュール名つき） |
+| `add 種類 [親] [名前]` / `node パス` | ノードを足す / 選ぶ（パスは `Scene/HUD/Menu` の形） |
+| `set パス プロパティ 値` / `get パス プロパティ` | プロパティを変える / 見る |
+| `reparent パス 親` / `remove パス` | 親を変える（場所は保つ）/ 消す |
+| `view 2d` / `view 3d` | 2D ビュー（2D と UI）/ 3D ビュー |
+| `rect パス` | UI の部品の四角（画面 1280×720 での位置と大きさ） |
+| `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
+| `modules` | 入っているモジュール |
+| `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |
 | `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |
 | `quit` | 終わる（ウィンドウなしのときだけ。エディターはコマンドでは閉じない） |

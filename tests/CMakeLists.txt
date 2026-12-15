@@ -104,3 +104,22 @@ add_test(NAME sandbox_nodes
          COMMAND DevibeSandbox --new --run
                  "expect nodes 45; add Node3D Scene Group; add MeshInstance3D Scene/Group Box; expect nodes 47; expect count 45; set Scene/Group position 0 0 5; set Scene/Group/Box position 1 0 0; expect prop Scene/Group/Box position 1 0 0; set Scene/Group/Box mesh 4; expect count 45; set Scene/Group visible false; expect count 44; set Scene/Group visible true; expect count 45; reparent Scene/Group/Box Scene; expect prop Scene/Box position 1 0 5; undo; expect prop Scene/Group/Box position 1 0 0; tree; save ${CMAKE_CURRENT_BINARY_DIR}/nodes_test.scene.json; new; expect nodes 45; open ${CMAKE_CURRENT_BINARY_DIR}/nodes_test.scene.json; expect nodes 47; expect prop Scene/Group position 0 0 5; expect prop Scene/Group/Box mesh 4; remove Scene/Group; expect nodes 45; expect count 44")
 set_tests_properties(sandbox_nodes PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Optional modules (2d, ui ...): one test that checks whichever modules are ON.
+add_executable(test_modules test_modules.cpp)
+target_link_libraries(test_modules PRIVATE devibe_core)
+devibe_link_modules(test_modules)
+devibe_set_warnings(test_modules)
+devibe_setup_executable(test_modules)
+set_target_properties(test_modules PROPERTIES FOLDER "Tests")
+add_test(NAME modules COMMAND test_modules)
+set_tests_properties(modules PROPERTIES LABELS "unit" TIMEOUT 60)
+
+# Game UI and 2D nodes in the editor (needs the ui and 2d modules): build a centered menu, check the
+# layout, the 2D view, save / open, then press the button and the checkbox in play.
+if(DEVIBE_MODULE_UI AND DEVIBE_MODULE_2D)
+  add_test(NAME sandbox_ui
+           COMMAND DevibeSandbox --new --run
+                   "modules; add Control Scene HUD; expect prop Scene/HUD anchors_preset 16; add VBoxContainer Scene/HUD Menu; set Scene/HUD/Menu anchors_preset 9; set Scene/HUD/Menu custom_minimum_size 240 0; add Label Scene/HUD/Menu Title; set Scene/HUD/Menu/Title text ゲーム; add Button Scene/HUD/Menu Start; add CheckBox Scene/HUD/Menu Sound; expect rect Scene/HUD 0 0 1280 720; expect rect Scene/HUD/Menu/Start 520 340 240 34; add ProgressBar Scene/HUD HP; set Scene/HUD/HP anchors_preset 2; expect rect Scene/HUD/HP 1120 0 160 48; add Sprite2D Scene Hero; set Scene/Hero position 200 500; view 2d; frames 3; save ${CMAKE_CURRENT_BINARY_DIR}/ui_test.scene.json; new; open ${CMAKE_CURRENT_BINARY_DIR}/ui_test.scene.json; expect prop Scene/HUD/Menu/Title text ゲーム; expect rect Scene/HUD/Menu/Start 520 340 240 34; play; frames 2; uiclick Scene/HUD/Menu/Start; uiclick Scene/HUD/Menu/Sound; expect prop Scene/HUD/Menu/Sound button_pressed true")
+  set_tests_properties(sandbox_ui PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()

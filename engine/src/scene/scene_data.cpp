@@ -167,7 +167,7 @@ std::string sceneToJson(const SceneData& scene) {
     json tree = json::parse(scene.nodes, nullptr, false);
     if (!tree.is_discarded()) j["nodes"] = std::move(tree);
   }
-  return j.dump(2);
+  return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, int* skipped) {
@@ -226,7 +226,7 @@ bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, 
         result.objects.push_back(d);
       }
     }
-    if (j.contains("nodes") && j.at("nodes").is_object()) result.nodes = j.at("nodes").dump();
+    if (j.contains("nodes") && j.at("nodes").is_object()) result.nodes = j.at("nodes").dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
   } catch (const json::exception& e) {
     return fail(std::string("数値の種類が正しくありません: ") + e.what());
   }
