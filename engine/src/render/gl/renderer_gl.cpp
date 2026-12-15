@@ -1,5 +1,6 @@
 // OpenGL 3.3 implementation of devibe::render::Renderer.
 
+#include <array>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -54,6 +55,8 @@ uniform vec4 uTint;
 uniform float uAlphaCutoff;
 uniform vec3 uFogColor;
 uniform int uLit;
+uniform vec3 uSun;      // sun color x intensity
+uniform vec3 uAmbient;  // ambient color x intensity
 out vec4 oColor;
 
 // ---- block surfaces made in the shader: a 16x16 grid of flat-colored "pixels" per face ----
@@ -98,9 +101,10 @@ void main() {
             : (an.x >= an.z ? vWorldPos.zy : vWorldPos.xy);
     c = (uMaterial == 0 ? texture(uTexture, uv) : vec4(blockSurface(uMaterial), 1.0)) * uTint;
     float sun = max(dot(n, normalize(vec3(0.45, 0.85, 0.30))), 0.0);
-    c.rgb *= 0.50 + 0.42 * sun + 0.10 * n.y;
+    c.rgb *= (0.50 + 0.10 * n.y) * uAmbient + 0.42 * sun * uSun;
   } else {
     c = texture(uTexture, vUV) * uTint;
+    c.rgb *= 0.58 * uAmbient + 0.42 * uSun;  // paper sprites take the scene's light color too
   }
   if (c.a < uAlphaCutoff) discard;
   // gentle distance haze so the far ground fades into the sky
@@ -152,6 +156,93 @@ GLuint compileShader(GLenum type, const char* source) {
   return shader;
 }
 
+// ---- post process: full-screen passes ----
+constexpr const char* kFullscreenVertexSource = R"(#version 330 core
+out vec2 vUV;
+void main() {
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUV = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+// Half or quarter size copy. With uThreshold >= 0 only the bright part is kept (for bloom).
+constexpr const char* kDownsampleSource = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uSource;
+uniform vec2 uTexel;
+uniform float uThreshold;
+out vec4 oColor;
+void main() {
+  vec3 c = 0.25 * (texture(uSource, vUV + uTexel * vec2(-0.5, -0.5)).rgb + texture(uSource, vUV + uTexel * vec2(0.5, -0.5)).rgb +
+                   texture(uSource, vUV + uTexel * vec2(-0.5, 0.5)).rgb + texture(uSource, vUV + uTexel * vec2(0.5, 0.5)).rgb);
+  if (uThreshold >= 0.0) {
+    float b = max(c.r, max(c.g, c.b));
+    float soft = clamp(b - uThreshold + 0.1, 0.0, 0.2);
+    soft = soft * soft / 0.8;
+    c *= max(soft, b - uThreshold) / max(b, 1e-4);
+  }
+  oColor = vec4(c, 1.0);
+}
+)";
+
+// One direction of a 9-tap gaussian blur.
+constexpr const char* kBlurSource = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uSource;
+uniform vec2 uStep;
+out vec4 oColor;
+void main() {
+  const float w[5] = float[](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+  vec3 c = texture(uSource, vUV).rgb * w[0];
+  for (int i = 1; i < 5; ++i) {
+    c += texture(uSource, vUV + uStep * float(i)).rgb * w[i];
+    c += texture(uSource, vUV - uStep * float(i)).rgb * w[i];
+  }
+  oColor = vec4(c, 1.0);
+}
+)";
+
+constexpr const char* kCompositeSource = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uScene;
+uniform sampler2D uBlurred;
+uniform sampler2D uBloom;
+uniform sampler2D uDepth;
+uniform mat4 uInvViewProjection;
+uniform vec3 uEye;
+uniform float uFocusDistance, uFocusRange, uDofAmount, uTiltShift;
+uniform float uBloomIntensity;
+uniform float uExposure, uContrast, uSaturation, uTemperature, uVignette;
+uniform vec3 uFilter;
+out vec4 oColor;
+void main() {
+  vec3 c = texture(uScene, vUV).rgb;
+
+  // depth of field: how far is this pixel from the camera, and how far from the focus
+  float d = texture(uDepth, vUV).r;
+  vec4 w = uInvViewProjection * vec4(vec3(vUV, d) * 2.0 - 1.0, 1.0);
+  float dist = d >= 1.0 ? 1e4 : length(w.xyz / w.w - uEye);
+  float coc = clamp((abs(dist - uFocusDistance) - 0.5 * uFocusRange) / max(0.6 * uFocusDistance, 1.0), 0.0, 1.0);
+  float tilt = clamp((abs(vUV.y - 0.5) * 2.0 - 0.3) / 0.7, 0.0, 1.0) * uTiltShift;
+  float blur = clamp(max(coc * uDofAmount, tilt), 0.0, 1.0);
+  c = mix(c, texture(uBlurred, vUV).rgb, blur);
+
+  c += texture(uBloom, vUV).rgb * uBloomIntensity;
+
+  // color
+  c *= exp2(uExposure);
+  c *= vec3(1.0 + 0.12 * uTemperature, 1.0 + 0.02 * uTemperature, 1.0 - 0.14 * uTemperature);
+  c *= uFilter;
+  c = (c - 0.5) * uContrast + 0.5;
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(luma), c, uSaturation);
+  float v = length(vUV - 0.5) * 1.4142;
+  c *= 1.0 - uVignette * smoothstep(0.35, 1.0, v);
+  oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+)";
+
 struct GLMesh {
   GLuint vao = 0, vbo = 0, ibo = 0;
   GLsizei indexCount = 0;
@@ -173,6 +264,10 @@ class OpenGLRenderer final : public Renderer {
     if (overlayIbo_) DeleteBuffers(1, &overlayIbo_);
     if (overlayVao_) DeleteVertexArrays(1, &overlayVao_);
     if (whiteTexture_) DeleteTextures(1, &whiteTexture_);
+    releaseTargets();
+    for (GLuint p : {downsampleProgram_, blurProgram_, compositeProgram_})
+      if (p) DeleteProgram(p);
+    if (fullscreenVao_) DeleteVertexArrays(1, &fullscreenVao_);
   }
 
   bool init(platform::Window& window) override {
@@ -210,8 +305,21 @@ class OpenGLRenderer final : public Renderer {
     uFogColor_ = GetUniformLocation(program_, "uFogColor");
     uLit_ = GetUniformLocation(program_, "uLit");
     uMaterial_ = GetUniformLocation(program_, "uMaterial");
+    uSun_ = GetUniformLocation(program_, "uSun");
+    uAmbient_ = GetUniformLocation(program_, "uAmbient");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
+
+    downsampleProgram_ = linkProgram(kFullscreenVertexSource, kDownsampleSource);
+    blurProgram_ = linkProgram(kFullscreenVertexSource, kBlurSource);
+    compositeProgram_ = linkProgram(kFullscreenVertexSource, kCompositeSource);
+    if (!downsampleProgram_ || !blurProgram_ || !compositeProgram_) return false;
+    UseProgram(compositeProgram_);
+    Uniform1i(GetUniformLocation(compositeProgram_, "uScene"), 0);
+    Uniform1i(GetUniformLocation(compositeProgram_, "uBlurred"), 1);
+    Uniform1i(GetUniformLocation(compositeProgram_, "uBloom"), 2);
+    Uniform1i(GetUniformLocation(compositeProgram_, "uDepth"), 3);
+    GenVertexArrays(1, &fullscreenVao_);
 
     overlayProgram_ = linkProgram(kOverlayVertexSource, kOverlayFragmentSource);
     if (!overlayProgram_) return false;
@@ -351,8 +459,25 @@ class OpenGLRenderer final : public Renderer {
 
   void submit(const DrawItem& item) override { items_.push_back(item); }
 
+  void setPostProcess(const PostProcessSettings& settings, glm::vec3 eye) override {
+    post_ = settings;
+    eye_ = eye;
+  }
+
   void endFrame() override {
+    const bool passes = needsPostPasses(post_) && frameWidth_ >= 8 && frameHeight_ >= 8 && ensureTargets();
+    if (passes) {
+      BindFramebuffer(kFramebuffer, scene_.fbo);
+      Viewport(0, 0, frameWidth_, frameHeight_);
+      ClearColor(clearColor_.r, clearColor_.g, clearColor_.b, 1.0f);
+      DepthMask(kTrue);
+      Clear(kColorBufferBit | kDepthBufferBit);
+    }
     UseProgram(program_);
+    const glm::vec3 sun = post_.sunColor * post_.sunIntensity;
+    const glm::vec3 ambient = post_.ambientColor * post_.ambientIntensity;
+    Uniform3fv(uSun_, 1, glm::value_ptr(sun));
+    Uniform3fv(uAmbient_, 1, glm::value_ptr(ambient));
     UniformMatrix4fv(uViewProjection_, 1, kFalse, glm::value_ptr(viewProjection_));
     Uniform3f(uFogColor_, clearColor_.r, clearColor_.g, clearColor_.b);
     ActiveTexture(kTexture0);
@@ -377,6 +502,7 @@ class OpenGLRenderer final : public Renderer {
       if (item.blend == BlendMode::Alpha) draw(item);
 
     DepthMask(kTrue);
+    if (passes) runPostPasses();
     drawOverlay();
     Disable(kBlend);
     BindVertexArray(0);
@@ -436,6 +562,145 @@ class OpenGLRenderer final : public Renderer {
   std::uint32_t drawCallsLastFrame() const override { return drawCalls_; }
 
  private:
+  // ---- post process targets: the scene is drawn into sceneColor_/sceneDepth_, then blurred
+  // copies are made at half size (depth of field) and quarter size (bloom), then put together.
+  struct Target {
+    GLuint fbo = 0, tex = 0;
+    int w = 0, h = 0;
+  };
+
+  static GLuint makeTexture(int w, int h, GLenum internal, GLenum format, GLenum type, GLenum filter) {
+    GLuint t = 0;
+    GenTextures(1, &t);
+    BindTexture(kTexture2D, t);
+    TexImage2D(kTexture2D, 0, static_cast<GLint>(internal), w, h, 0, format, type, nullptr);
+    TexParameteri(kTexture2D, kTextureMinFilter, static_cast<GLint>(filter));
+    TexParameteri(kTexture2D, kTextureMagFilter, static_cast<GLint>(filter));
+    TexParameteri(kTexture2D, kTextureWrapS, static_cast<GLint>(kClampToEdge));
+    TexParameteri(kTexture2D, kTextureWrapT, static_cast<GLint>(kClampToEdge));
+    return t;
+  }
+
+  static Target makeTarget(int w, int h) {
+    Target t;
+    t.w = std::max(w, 1);
+    t.h = std::max(h, 1);
+    t.tex = makeTexture(t.w, t.h, kRGBA16F, kRGBA, kHalfFloat, kLinear);
+    GenFramebuffers(1, &t.fbo);
+    BindFramebuffer(kFramebuffer, t.fbo);
+    FramebufferTexture2D(kFramebuffer, kColorAttachment0, kTexture2D, t.tex, 0);
+    return t;
+  }
+
+  static void releaseTarget(Target& t) {
+    if (t.fbo) DeleteFramebuffers(1, &t.fbo);
+    if (t.tex) DeleteTextures(1, &t.tex);
+    t = Target{};
+  }
+
+  void releaseTargets() {
+    if (!loaded_) return;
+    releaseTarget(scene_);
+    if (sceneDepth_) DeleteTextures(1, &sceneDepth_);
+    sceneDepth_ = 0;
+    for (Target& t : half_) releaseTarget(t);
+    for (Target& t : quarter_) releaseTarget(t);
+  }
+
+  bool ensureTargets() {
+    if (scene_.fbo && scene_.w == frameWidth_ && scene_.h == frameHeight_) return targetsOk_;
+    releaseTargets();
+    scene_ = makeTarget(frameWidth_, frameHeight_);
+    sceneDepth_ = makeTexture(frameWidth_, frameHeight_, kDepthComponent24, kDepthComponent, kUnsignedInt, kNearest);
+    BindFramebuffer(kFramebuffer, scene_.fbo);
+    FramebufferTexture2D(kFramebuffer, kDepthAttachment, kTexture2D, sceneDepth_, 0);
+    targetsOk_ = CheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
+    for (Target& t : half_) t = makeTarget(frameWidth_ / 2, frameHeight_ / 2);
+    for (Target& t : quarter_) t = makeTarget(frameWidth_ / 4, frameHeight_ / 4);
+    BindFramebuffer(kFramebuffer, 0);
+    if (!targetsOk_) std::fprintf(stderr, "[Render] post process targets are not available; drawing without them\n");
+    return targetsOk_;
+  }
+
+  void fullscreen(const Target* into) {
+    BindFramebuffer(kFramebuffer, into ? into->fbo : 0);
+    if (into) Viewport(0, 0, into->w, into->h);
+    else Viewport(0, 0, frameWidth_, frameHeight_);
+    BindVertexArray(fullscreenVao_);
+    DrawArrays(kTriangles, 0, 3);
+  }
+
+  void downsample(GLuint from, int fromW, int fromH, const Target& into, float threshold) {
+    UseProgram(downsampleProgram_);
+    Uniform1i(GetUniformLocation(downsampleProgram_, "uSource"), 0);
+    const float texel[2] = {1.0f / static_cast<float>(fromW), 1.0f / static_cast<float>(fromH)};
+    Uniform2fv(GetUniformLocation(downsampleProgram_, "uTexel"), 1, texel);
+    Uniform1f(GetUniformLocation(downsampleProgram_, "uThreshold"), threshold);
+    ActiveTexture(kTexture0);
+    BindTexture(kTexture2D, from);
+    fullscreen(&into);
+  }
+
+  // Blurs a[0] (using a[1] as the in-between) `rounds` times; the result is in a[0].
+  void blur(std::array<Target, 2>& a, float radius, int rounds) {
+    UseProgram(blurProgram_);
+    Uniform1i(GetUniformLocation(blurProgram_, "uSource"), 0);
+    const GLint step = GetUniformLocation(blurProgram_, "uStep");
+    ActiveTexture(kTexture0);
+    for (int i = 0; i < rounds; ++i) {
+      const float r = radius * static_cast<float>(i + 1);
+      const float h[2] = {r / static_cast<float>(a[0].w), 0.0f};
+      Uniform2fv(step, 1, h);
+      BindTexture(kTexture2D, a[0].tex);
+      fullscreen(&a[1]);
+      const float v[2] = {0.0f, r / static_cast<float>(a[0].h)};
+      Uniform2fv(step, 1, v);
+      BindTexture(kTexture2D, a[1].tex);
+      fullscreen(&a[0]);
+    }
+  }
+
+  void runPostPasses() {
+    Disable(kDepthTest);
+    Disable(kBlend);
+    Disable(kMultisample);
+    DepthMask(kFalse);
+    const PostProcessSettings& p = post_;
+
+    const float dof = std::max(p.dofAmount, p.tiltShift);
+    downsample(scene_.tex, scene_.w, scene_.h, half_[0], -1.0f);
+    if (dof > 0.0f) blur(half_, 0.8f + 1.6f * dof, 3);
+    downsample(scene_.tex, scene_.w, scene_.h, quarter_[0], p.bloomIntensity > 0.0f ? p.bloomThreshold : 2.0f);
+    if (p.bloomIntensity > 0.0f) blur(quarter_, 1.0f * std::max(p.bloomRadius, 0.1f), 3);
+
+    UseProgram(compositeProgram_);
+    auto u = [this](const char* name) { return GetUniformLocation(compositeProgram_, name); };
+    const glm::mat4 inv = glm::inverse(viewProjection_);
+    UniformMatrix4fv(u("uInvViewProjection"), 1, kFalse, glm::value_ptr(inv));
+    Uniform3fv(u("uEye"), 1, glm::value_ptr(eye_));
+    Uniform1f(u("uFocusDistance"), p.focusDistance);
+    Uniform1f(u("uFocusRange"), p.focusRange);
+    Uniform1f(u("uDofAmount"), p.dofAmount);
+    Uniform1f(u("uTiltShift"), p.tiltShift);
+    Uniform1f(u("uBloomIntensity"), p.bloomIntensity);
+    Uniform1f(u("uExposure"), p.exposure);
+    Uniform1f(u("uContrast"), p.contrast);
+    Uniform1f(u("uSaturation"), p.saturation);
+    Uniform1f(u("uTemperature"), p.temperature);
+    Uniform1f(u("uVignette"), p.vignette);
+    Uniform3fv(u("uFilter"), 1, glm::value_ptr(p.colorFilter));
+    const GLuint inputs[4] = {scene_.tex, half_[0].tex, quarter_[0].tex, sceneDepth_};
+    for (int i = 3; i >= 0; --i) {
+      ActiveTexture(kTexture0 + static_cast<GLenum>(i));
+      BindTexture(kTexture2D, inputs[i]);
+    }
+    fullscreen(nullptr);
+    ActiveTexture(kTexture0);
+    Enable(kDepthTest);
+    Enable(kMultisample);
+    DepthMask(kTrue);
+  }
+
   void draw(const DrawItem& item) {
     if (!item.mesh.valid() || item.mesh.id > meshes_.size()) return;
     const GLMesh& m = meshes_[item.mesh.id - 1];
@@ -456,7 +721,14 @@ class OpenGLRenderer final : public Renderer {
   bool loaded_ = false;
   GLuint program_ = 0;
   GLint uViewProjection_ = -1, uModel_ = -1, uUVScale_ = -1, uTint_ = -1, uAlphaCutoff_ = -1,
-        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1;
+        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1, uSun_ = -1, uAmbient_ = -1;
+  PostProcessSettings post_;
+  glm::vec3 eye_{0.0f};
+  GLuint downsampleProgram_ = 0, blurProgram_ = 0, compositeProgram_ = 0, fullscreenVao_ = 0;
+  Target scene_;
+  GLuint sceneDepth_ = 0;
+  bool targetsOk_ = false;
+  std::array<Target, 2> half_{}, quarter_{};
   std::vector<GLMesh> meshes_;
   std::vector<GLuint> textures_;
   std::vector<DrawItem> items_;

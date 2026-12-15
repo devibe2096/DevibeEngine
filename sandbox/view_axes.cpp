@@ -17,7 +17,8 @@ AxisView axisView(int axis, bool positive) {
   }
 }
 
-std::optional<AxisView> drawViewAxes(const glm::mat4& view, glm::vec2 center, float radius, bool ja) {
+std::optional<AxisView> drawViewAxes(const glm::mat4& view, glm::vec2 center, float radius, bool ja,
+                                     bool* middleClicked) {
   const float ball = radius * 0.24f;
   const ImVec2 size{radius * 2.0f + ball * 2.0f, radius * 2.0f + ball * 2.0f};
   ImGui::SetNextWindowPos(ImVec2{center.x - size.x * 0.5f, center.y - size.y * 0.5f});
@@ -84,6 +85,8 @@ std::optional<AxisView> drawViewAxes(const glm::mat4& view, glm::vec2 center, fl
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) chosen = v;
     }
   }
+  // middle click anywhere on the widget: back to the view from before the axis click
+  if (middleClicked) *middleClicked = inside && ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
   ImGui::End();
   return chosen;
 }

@@ -58,3 +58,13 @@ set_tests_properties(sandbox_splash PROPERTIES LABELS "gpu" TIMEOUT 60)
 add_test(NAME sandbox_carry
          COMMAND DevibeSandbox --hidden --new --carry-demo --frames 50 --selftest)
 set_tests_properties(sandbox_carry PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Corner axes: after clicking an axis, a middle click goes back to the earlier view and projection.
+add_test(NAME sandbox_axes_back
+         COMMAND DevibeSandbox --hidden --new --frames 3 --axes-back-test --selftest)
+set_tests_properties(sandbox_axes_back PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# HD-2D post process volume: the bloom, blur and color passes run and the frame is drawn.
+add_test(NAME sandbox_hd2d
+         COMMAND DevibeSandbox --hidden --new --hd2d --play --frames 10 --selftest)
+set_tests_properties(sandbox_hd2d PROPERTIES LABELS "gpu" TIMEOUT 120)

@@ -13,6 +13,8 @@
 
 #include <glm/glm.hpp>
 
+#include "devibe/render/post_process.h"
+
 namespace devibe::platform {
 class Window;
 }
@@ -108,6 +110,9 @@ class Renderer {
   virtual void beginFrame(int framebufferWidth, int framebufferHeight, glm::vec4 clearColor) = 0;
   virtual void setViewProjection(const glm::mat4& viewProjection) = 0;
   virtual void submit(const DrawItem& item) = 0;
+  // Light, color, bloom, blur and vignette for this frame (see post_process.h). `eye` is the
+  // camera position, used to measure how far things are for the depth-of-field blur.
+  virtual void setPostProcess(const PostProcessSettings& settings, glm::vec3 eye) = 0;
   // 2D on top of the 3D scene, in submit order. Data is copied.
   virtual void submitOverlay(const OverlayBatch& batch) = 0;
   virtual void endFrame() = 0;

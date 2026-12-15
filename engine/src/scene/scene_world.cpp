@@ -58,6 +58,7 @@ std::optional<float> topOf(const Transform& t, const SceneObject& o, glm::vec2 x
       if (r2 <= 0.25f) return base + h * (1.0f - 2.0f * std::sqrt(r2));
       return std::nullopt;
     case PrefabShape::Billboard:
+    case PrefabShape::Volume:
       break;
   }
   return std::nullopt;
@@ -72,6 +73,7 @@ render::MeshHandle SceneAssets::meshFor(PrefabShape shape) const {
     case PrefabShape::Cylinder: return cylinder;
     case PrefabShape::Sphere: return sphere;
     case PrefabShape::Cone: return cone;
+    case PrefabShape::Volume: return cube;
     case PrefabShape::Billboard: return meshes.billboardQuad;
   }
   return cube;
@@ -127,6 +129,7 @@ ecs::Entity spawnObject(ecs::Registry& registry, const SceneAssets& assets, cons
     registry.emplace<Billboard>(e, b);
     registry.emplace<GroundShadow>(e, assets.shadow, 0.45f);
   }
+  if (info.shape == PrefabShape::Volume) registry.emplace<PostVolume>(e);
   applyObjectData(registry, e, data);
   return e;
 }
@@ -137,6 +140,7 @@ void applyObjectData(ecs::Registry& registry, ecs::Entity e, const ObjectData& d
   so.yawDeg = data.yawDeg;
   so.scale = glm::max(data.scale, glm::vec3{0.05f});
   so.color = data.color;
+  if (auto* v = registry.tryGet<PostVolume>(e)) *v = data.volume;
 }
 
 ObjectData objectDataOf(ecs::Registry& registry, ecs::Entity e) {
@@ -147,6 +151,7 @@ ObjectData objectDataOf(ecs::Registry& registry, ecs::Entity e) {
   d.yawDeg = so.yawDeg;
   d.scale = so.scale;
   d.color = so.color;
+  if (const auto* v = registry.tryGet<PostVolume>(e)) d.volume = *v;
   return d;
 }
 
@@ -241,6 +246,10 @@ std::optional<PickResult> pickObject(ecs::Registry& registry, const Ray& ray, fl
       const glm::vec2 size = info.billboardSize * glm::vec2{o.scale.x, o.scale.y};
       hit = intersectBox(ray, billboardMatrix(t.position, size, cameraYawDeg, false),
                          {-0.5f, 0.0f, -0.08f}, {0.5f, 1.0f, 0.08f});
+    } else if (info.shape == PrefabShape::Volume) {
+      // only the small marker in the middle of the floor: clicks inside the box reach other things
+      hit = intersectBox(ray, shapeModelMatrix(t.position, o.yawDeg, glm::vec3{kVolumeMarkerSize}),
+                         {-0.5f, 0.0f, -0.5f}, {0.5f, 1.0f, 0.5f});
     } else {
       hit = intersectBox(ray, shapeModelMatrix(t.position, o.yawDeg, o.scale), {-0.5f, 0.0f, -0.5f},
                          {0.5f, 1.0f, 0.5f});
@@ -273,6 +282,29 @@ void renderShapesSystem(ecs::Registry& registry, render::Renderer& renderer, con
     item.material = prefabInfo(o.kind).material;
     renderer.submit(item);
   });
+}
+
+void renderVolumes(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
+                   ecs::Entity highlighted, float time) {
+  registry.each<Transform, SceneObject, PostVolume>(
+      [&](ecs::Entity e, const Transform& t, const SceneObject& o, const PostVolume& v) {
+        const glm::vec4 c = e == highlighted ? highlightTint(o.color, time) : o.color;
+        render::DrawItem marker;  // the part you click
+        marker.mesh = assets.cube;
+        marker.texture = assets.grid;
+        marker.model = shapeModelMatrix(t.position, o.yawDeg, glm::vec3{kVolumeMarkerSize});
+        marker.tint = c;
+        marker.lit = true;
+        renderer.submit(marker);
+        render::DrawItem box;  // the area it covers (faint; fainter still when it covers everything)
+        box.mesh = assets.cube;
+        box.texture = assets.grid;
+        box.model = shapeModelMatrix(t.position, o.yawDeg, o.scale);
+        box.tint = glm::vec4(glm::vec3(c), v.unbound ? 0.06f : 0.16f);
+        box.blend = render::BlendMode::Alpha;
+        box.lit = true;
+        renderer.submit(box);
+      });
 }
 
 void renderSelectionRing(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,

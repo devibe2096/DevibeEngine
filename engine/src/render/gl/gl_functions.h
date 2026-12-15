@@ -65,6 +65,14 @@ inline constexpr GLenum kPackAlignment = 0x0D05;
 inline constexpr GLenum kUnpackAlignment = 0x0CF5;
 inline constexpr GLenum kVersion = 0x1F02;
 inline constexpr GLenum kRendererString = 0x1F01;
+inline constexpr GLenum kFramebuffer = 0x8D40;
+inline constexpr GLenum kColorAttachment0 = 0x8CE0;
+inline constexpr GLenum kDepthAttachment = 0x8D00;
+inline constexpr GLenum kFramebufferComplete = 0x8CD5;
+inline constexpr GLenum kRGBA16F = 0x881A;
+inline constexpr GLenum kHalfFloat = 0x140B;
+inline constexpr GLenum kDepthComponent = 0x1902;
+inline constexpr GLenum kDepthComponent24 = 0x81A6;
 
 // X(return type, name without "gl", parameter types...)
 #define DEVIBE_GL_FUNCTIONS(X)                                                                  \
@@ -118,7 +126,14 @@ inline constexpr GLenum kRendererString = 0x1F01;
   X(void, Uniform1i, GLint, GLint)                                                              \
   X(void, Uniform1f, GLint, GLfloat)                                                            \
   X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) \
-  X(void, Scissor, GLint, GLint, GLsizei, GLsizei)
+  X(void, Scissor, GLint, GLint, GLsizei, GLsizei)                                              \
+  X(void, Uniform3fv, GLint, GLsizei, const GLfloat*)                                           \
+  X(void, DrawArrays, GLenum, GLint, GLsizei)                                                   \
+  X(void, GenFramebuffers, GLsizei, GLuint*)                                                    \
+  X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                           \
+  X(void, BindFramebuffer, GLenum, GLuint)                                                      \
+  X(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint)                          \
+  X(GLenum, CheckFramebufferStatus, GLenum)
 
 #define DEVIBE_GL_DECLARE(ret, name, ...)                    \
   using PFN_##name = ret(DEVIBE_GLAPI*)(__VA_ARGS__);        \

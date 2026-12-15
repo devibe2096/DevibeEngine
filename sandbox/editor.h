@@ -157,12 +157,31 @@ class Editor {
   struct ViewTurn {
     float fromYaw = 0, fromPitch = 0, toYaw = 0, toPitch = 0, t = 1.0f;
   } viewTurn_;
+  // the view before the first axis click, for a middle click on the axes to go back to
+  struct SavedView {
+    float yawDeg = 0.0f, pitchDeg = 0.0f, orthoHeight = 0.0f;
+    bool orthographic = false;
+  };
+  std::optional<SavedView> beforeAxes_;
+  void restoreViewBeforeAxes();
+ public:
+  bool hasViewBeforeAxes() const { return beforeAxes_.has_value(); }
+  void lookFromAxisForTest(int axis, bool positive) { lookFromAxis(axis, positive); }
+  void restoreViewForTest() { restoreViewBeforeAxes(); }
+  void tickViewForTest(float dt) { updateViewTurn(dt); }
+  void clearSelectionForShot() { selected_ = ecs::kNullEntity; }
+ private:
   bool orthoFromAxes_ = false;  // went orthographic because of an axis click: back to perspective on orbit
   void updateViewTurn(float dt);
  public:
   void lookFromAxis(int axis, bool positive);
  private:
   // play mode: carrying blocks and putting them on the grid
+  bool postPreview_ = true;  // show post process volumes while editing too
+public:
+  ecs::Entity addHd2dVolume();
+ private:
+  void drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done);
   ecs::Entity carried_ = ecs::kNullEntity;
   glm::vec3 facing_{0.0f, 0.0f, -1.0f};  // the way the player last walked
   std::optional<scene::ObjectData> carryGhost_;

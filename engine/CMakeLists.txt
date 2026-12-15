@@ -19,7 +19,9 @@ add_library(devibe_core STATIC
   src/scene/scene_data.cpp
   src/scene/picking.cpp
   src/scene/scene_world.cpp
-  src/scene/carry.cpp)
+  src/scene/carry.cpp
+  src/scene/post_volume.cpp
+  src/render/post_process.cpp)
 target_include_directories(devibe_core PUBLIC include)
 target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb nlohmann_json::nlohmann_json)
 target_compile_definitions(devibe_core PUBLIC GLM_FORCE_SILENT_WARNINGS)

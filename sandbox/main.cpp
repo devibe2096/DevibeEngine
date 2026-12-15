@@ -15,6 +15,9 @@
 //   --project-list-shot FILE  save the project list screen as PNG and quit
 //   --no-splash         start without the splash screen
 //   --look-at X Z D     point the camera at (X, Z) from D meters away (screenshots)
+//   --play              start in play mode
+//   --hd2d              put an HD-2D post process volume in the scene (screenshots)
+//   --axes-back-test    self test: axis click, then middle click goes back (view and projection)
 //   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
@@ -78,6 +81,9 @@ struct Options {
   bool uiDemo = false;
   bool padDemo = false;
   bool carryDemo = false;
+  bool hd2d = false;
+  bool play = false;
+  bool axesBackTest = false;
   bool lookAt = false;
   float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
   bool noSplash = false;
@@ -111,6 +117,9 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
     else if (!std::strcmp(a, "--carry-demo")) o.carryDemo = true;
+    else if (!std::strcmp(a, "--hd2d")) o.hd2d = true;
+    else if (!std::strcmp(a, "--play")) o.play = true;
+    else if (!std::strcmp(a, "--axes-back-test")) o.axesBackTest = true;
     else if (!std::strcmp(a, "--look-at")) {  // --look-at X Z DISTANCE
       o.lookAt = true;
       o.lookAtX = static_cast<float>(std::atof(next().c_str()));
@@ -355,6 +364,11 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.inputPanel) editor.showInputSettings(true);
+  if (opt.hd2d) {
+    editor.addHd2dVolume();
+    if (opt.play) editor.clearSelectionForShot();  // in edit mode keep it selected: its numbers show on the right
+  }
+  if (opt.play) editor.setMode(app::Mode::Play);
   if (opt.lookAt) {
     editor.camera().target = {opt.lookAtX, 0.0f, opt.lookAtZ};
     editor.camera().distance = opt.lookAtDistance;
@@ -451,6 +465,31 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
       editor.newScene();
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
+    }
+  }
+  if (opt.axesBackTest) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    auto& cam = editor.camera();
+    for (bool startOrtho : {false, true}) {
+      cam.orthographic = startOrtho;
+      cam.yawDeg = 30.0f;
+      cam.pitchDeg = 40.0f;
+      const float height = cam.orthoHeight;
+      editor.lookFromAxisForTest(0, true);   // +X
+      editor.tickViewForTest(1.0f);
+      editor.lookFromAxisForTest(1, true);   // then from above
+      editor.tickViewForTest(1.0f);
+      const bool straight = cam.orthographic && std::abs(cam.pitchDeg - 90.0f) < 0.5f;
+      editor.restoreViewForTest();           // what a middle click on the axes does
+      editor.tickViewForTest(1.0f);
+      const bool back = std::abs(cam.yawDeg - 30.0f) < 0.01f && std::abs(cam.pitchDeg - 40.0f) < 0.01f &&
+                        cam.orthographic == startOrtho && cam.orthoHeight == height && !editor.hasViewBeforeAxes();
+      report(startOrtho ? "axes: parallel view -> axis -> middle click back to parallel"
+                        : "axes: perspective view -> axis -> middle click back to perspective",
+             straight && back);
     }
   }
   if (opt.carryDemo) {

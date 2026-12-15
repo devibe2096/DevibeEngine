@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include "devibe/scene/post_volume.h"
 #include "devibe/scene/prefabs.h"
 
 namespace devibe::scene {
@@ -17,6 +18,7 @@ struct ObjectData {
   float yawDeg = 0.0f;
   glm::vec3 scale{1.0f};
   glm::vec4 color{1.0f};
+  PostVolume volume;  // only used by PrefabKind::PostVolume
 
   bool operator==(const ObjectData&) const = default;
 };

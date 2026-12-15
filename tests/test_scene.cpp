@@ -5,6 +5,7 @@
 #include "devibe/core/build_log.h"
 #include "devibe/core/diff.h"
 #include "devibe/scene/carry.h"
+#include "devibe/scene/post_volume.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
 #include "devibe/scene/procedural.h"
@@ -327,4 +328,57 @@ TEST_CASE(carry_blocks_on_the_grid) {
   CHECK(!placeOnCell(reg, high, {0, 0}, feet));
   CHECK(std::abs(surfaceHeightAt(reg, {0, -1}) - 1.0f) < 1e-4f);  // only the low cube counts
   (void)low;
+}
+
+TEST_CASE(post_process_volumes) {
+  using namespace devibe::scene;
+  using devibe::render::PostProcessSettings;
+  devibe::ecs::Registry reg;
+  // nothing placed: the defaults, which change nothing
+  CHECK(evaluatePostVolumes(reg, {0, 0, 0}) == PostProcessSettings{});
+  CHECK(!devibe::render::needsPostPasses(PostProcessSettings{}));
+  CHECK(devibe::render::needsPostPasses(devibe::render::hd2dPreset()));
+
+  // a 4 m box at x=10 with 2 m of blending
+  PostVolume box;
+  box.settings.saturation = 0.0f;
+  box.blendDistance = 2.0f;
+  CHECK(std::abs(postVolumeWeight(box, {10, 0, 0}, 0, {4, 3, 4}, {10, 1, 0}) - 1.0f) < 1e-5f);  // inside
+  CHECK(std::abs(postVolumeWeight(box, {10, 0, 0}, 0, {4, 3, 4}, {13, 1, 0}) - 0.5f) < 1e-5f);  // 1 m out
+  CHECK(postVolumeWeight(box, {10, 0, 0}, 0, {4, 3, 4}, {20, 1, 0}) == 0.0f);                  // far
+
+  ObjectData o = makeDefaultObject(PrefabKind::PostVolume, {10, 0, 0});
+  o.scale = {4, 3, 4};
+  o.volume = box;
+  const auto e = reg.create();
+  reg.emplace<Transform>(e, Transform{o.position});
+  SceneObject so;
+  so.kind = o.kind;
+  so.scale = o.scale;
+  reg.emplace<SceneObject>(e, so);
+  reg.emplace<PostVolume>(e, box);
+  CHECK(std::abs(evaluatePostVolumes(reg, {13, 1, 0}).saturation - 0.5f) < 1e-5f);  // half way
+  CHECK(evaluatePostVolumes(reg, {0, 1, 0}) == PostProcessSettings{});
+
+  // an unbound one with higher priority wins everywhere
+  PostVolume all;
+  all.unbound = true;
+  all.priority = 5;
+  all.settings.vignette = 0.4f;
+  const auto e2 = reg.create();
+  reg.emplace<Transform>(e2, Transform{{0, 0, 0}});
+  reg.emplace<SceneObject>(e2, so);
+  reg.emplace<PostVolume>(e2, all);
+  CHECK(std::abs(evaluatePostVolumes(reg, {50, 0, 50}).vignette - 0.4f) < 1e-5f);
+  CHECK(std::abs(evaluatePostVolumes(reg, {10, 1, 0}).saturation - 1.0f) < 1e-5f);  // priority 5 on top
+
+  // volumes are saved in scene files with all their numbers, and nothing stands on them
+  SceneData scene;
+  o.volume.settings = devibe::render::hd2dPreset();
+  o.volume.priority = 3;
+  scene.objects.push_back(o);
+  SceneData back;
+  CHECK(sceneFromJson(sceneToJson(scene), back, nullptr));
+  CHECK(back.objects.size() == 1 && back.objects[0] == o);
+  CHECK(!isSolidShape(prefabInfo(PrefabKind::PostVolume).shape));
 }

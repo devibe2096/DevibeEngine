@@ -35,6 +35,60 @@ std::filesystem::path toPath(const std::string& utf8) {
   return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
+
+// Post process volume settings ("volume" in a scene file). Missing values keep their defaults.
+json volumeToJson(const PostVolume& v) {
+  const render::PostProcessSettings& s = v.settings;
+  return {{"unbound", v.unbound},
+          {"blendDistance", v.blendDistance},
+          {"priority", v.priority},
+          {"light", {{"sunColor", vec(s.sunColor)}, {"sunIntensity", s.sunIntensity},
+                     {"ambientColor", vec(s.ambientColor)}, {"ambientIntensity", s.ambientIntensity}}},
+          {"color", {{"exposure", s.exposure}, {"contrast", s.contrast}, {"saturation", s.saturation},
+                     {"temperature", s.temperature}, {"filter", vec(s.colorFilter)}}},
+          {"bloom", {{"intensity", s.bloomIntensity}, {"threshold", s.bloomThreshold}, {"radius", s.bloomRadius}}},
+          {"depthOfField", {{"amount", s.dofAmount}, {"autoFocus", s.autoFocus}, {"focusDistance", s.focusDistance},
+                            {"focusRange", s.focusRange}, {"tiltShift", s.tiltShift}}},
+          {"vignette", s.vignette}};
+}
+
+void volumeFromJson(const json& j, PostVolume& v) {
+  render::PostProcessSettings& s = v.settings;
+  readValue(j, "unbound", v.unbound);
+  readValue(j, "blendDistance", v.blendDistance);
+  readValue(j, "priority", v.priority);
+  readValue(j, "vignette", s.vignette);
+  if (j.contains("light")) {
+    const json& l = j.at("light");
+    readVec(l, "sunColor", s.sunColor);
+    readValue(l, "sunIntensity", s.sunIntensity);
+    readVec(l, "ambientColor", s.ambientColor);
+    readValue(l, "ambientIntensity", s.ambientIntensity);
+  }
+  if (j.contains("color")) {
+    const json& c = j.at("color");
+    readValue(c, "exposure", s.exposure);
+    readValue(c, "contrast", s.contrast);
+    readValue(c, "saturation", s.saturation);
+    readValue(c, "temperature", s.temperature);
+    readVec(c, "filter", s.colorFilter);
+  }
+  if (j.contains("bloom")) {
+    const json& b = j.at("bloom");
+    readValue(b, "intensity", s.bloomIntensity);
+    readValue(b, "threshold", s.bloomThreshold);
+    readValue(b, "radius", s.bloomRadius);
+  }
+  if (j.contains("depthOfField")) {
+    const json& d = j.at("depthOfField");
+    readValue(d, "amount", s.dofAmount);
+    readValue(d, "autoFocus", s.autoFocus);
+    readValue(d, "focusDistance", s.focusDistance);
+    readValue(d, "focusRange", s.focusRange);
+    readValue(d, "tiltShift", s.tiltShift);
+  }
+}
+
 }  // namespace
 
 ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position) {
@@ -66,11 +120,13 @@ std::string sceneToJson(const SceneData& scene) {
   };
   json objects = json::array();
   for (const ObjectData& o : scene.objects) {
-    objects.push_back({{"kind", prefabInfo(o.kind).id},
-                       {"position", vec(o.position)},
-                       {"yaw", o.yawDeg},
-                       {"scale", vec(o.scale)},
-                       {"color", vec(o.color)}});
+      json item{{"kind", prefabInfo(o.kind).id},
+              {"position", vec(o.position)},
+              {"yaw", o.yawDeg},
+              {"scale", vec(o.scale)},
+              {"color", vec(o.color)}};
+    if (prefabInfo(o.kind).shape == PrefabShape::Volume) item["volume"] = volumeToJson(o.volume);
+    objects.push_back(std::move(item));
   }
   j["objects"] = std::move(objects);
   return j.dump(2);
@@ -127,6 +183,7 @@ bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, 
           return fail("物体の数値の形が正しくありません");
         }
         readValue(o, "yaw", d.yawDeg);
+        if (o.contains("volume") && o.at("volume").is_object()) volumeFromJson(o.at("volume"), d.volume);
         result.objects.push_back(d);
       }
     }

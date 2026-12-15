@@ -21,6 +21,8 @@ constexpr std::array<PrefabInfo, static_cast<std::size_t>(PrefabKind::Count)> kP
      render::SurfaceMaterial::Dirt},
     {PrefabKind::GrassBlock, "grass_block", "草ブロック", "Grass block", PrefabShape::Box, {1, 1, 1}, kWhite, {1, 1}, true,
      render::SurfaceMaterial::Grass},
+    {PrefabKind::PostVolume, "post_volume", "見た目の箱（ポストプロセス）", "Post process volume", PrefabShape::Volume,
+     {6, 3, 6}, {0.70f, 0.45f, 1.0f, 1}, {1, 1}, true},
 }};
 
 }  // namespace

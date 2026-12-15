@@ -20,6 +20,8 @@ AxisView axisView(int axis, bool positive);
 
 // Draws the widget with ImGui in a corner of the screen. `view` is the camera's view matrix.
 // center/radius in screen pixels. Returns the chosen view when a ball was clicked.
-std::optional<AxisView> drawViewAxes(const glm::mat4& view, glm::vec2 center, float radius, bool ja);
+// *middleClicked is set when the widget was clicked with the middle button (go back).
+std::optional<AxisView> drawViewAxes(const glm::mat4& view, glm::vec2 center, float radius, bool ja,
+                                     bool* middleClicked = nullptr);
 
 }  // namespace devibe::app

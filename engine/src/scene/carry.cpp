@@ -17,7 +17,7 @@ std::optional<ecs::Entity> findCarryable(ecs::Registry& registry, glm::vec3 play
   float bestDistance = 1e9f, bestTop = -1e9f;
   registry.each<Transform, SceneObject>([&](ecs::Entity e, const Transform& t, const SceneObject& o) {
     if (registry.has<PlayerControl>(e) || registry.has<Carried>(e)) return;
-    if (prefabInfo(o.kind).shape == PrefabShape::Billboard) return;  // people, trees
+    if (!isSolidShape(prefabInfo(o.kind).shape)) return;  // people, trees, volumes
     if (o.scale.x > 1.5f || o.scale.z > 1.5f) return;                // plates and big pieces stay
     const glm::vec2 c{t.position.x, t.position.z};
     const glm::vec2 to = c - p;

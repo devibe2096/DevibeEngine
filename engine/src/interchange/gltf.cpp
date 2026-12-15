@@ -214,7 +214,8 @@ json vec(glm::vec4 v) { return json::array({v.x, v.y, v.z, v.w}); }
 
 scene::MeshData meshForShape(PrefabShape shape) {
   switch (shape) {
-    case PrefabShape::Box: return scene::makeCubeMesh();
+    case PrefabShape::Box:
+    case PrefabShape::Volume: return scene::makeCubeMesh();
     case PrefabShape::Ramp: return scene::makeRampMesh();
     case PrefabShape::Cylinder: return scene::makeCylinderMesh();
     case PrefabShape::Sphere: return scene::makeSphereMesh();
@@ -227,6 +228,7 @@ scene::MeshData meshForShape(PrefabShape shape) {
 const char* shapeName(PrefabShape shape) {
   switch (shape) {
     case PrefabShape::Box: return "box";
+    case PrefabShape::Volume: return "volume";
     case PrefabShape::Ramp: return "ramp";
     case PrefabShape::Cylinder: return "cylinder";
     case PrefabShape::Sphere: return "sphere";

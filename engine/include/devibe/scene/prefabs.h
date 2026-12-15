@@ -24,10 +24,12 @@ enum class PrefabKind : std::uint8_t {
   Cone,
   DirtBlock,   // 1 m block whose soil look is drawn by the shader
   GrassBlock,  // same, with grass on top
+  PostVolume,  // invisible box that changes the look of the picture (post process volume)
   Count
 };
 
-enum class PrefabShape : std::uint8_t { Billboard, Box, Ramp, Cylinder, Sphere, Cone };
+// Volume: an invisible box (shown only while editing), nothing stands on it.
+enum class PrefabShape : std::uint8_t { Billboard, Box, Ramp, Cylinder, Sphere, Cone, Volume };
 
 struct PrefabInfo {
   PrefabKind kind;
@@ -46,7 +48,7 @@ std::span<const PrefabInfo> allPrefabs();
 const PrefabInfo& prefabInfo(PrefabKind kind);
 std::optional<PrefabKind> prefabFromId(std::string_view id);
 
-inline bool isSolidShape(PrefabShape s) { return s != PrefabShape::Billboard; }
+inline bool isSolidShape(PrefabShape s) { return s != PrefabShape::Billboard && s != PrefabShape::Volume; }
 inline bool isRoundShape(PrefabShape s) {
   return s == PrefabShape::Cylinder || s == PrefabShape::Sphere || s == PrefabShape::Cone;
 }

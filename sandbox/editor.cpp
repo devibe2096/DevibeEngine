@@ -17,6 +17,7 @@
 #include "os_open.h"
 #include "view_axes.h"
 #include "devibe/scene/carry.h"
+#include "devibe/scene/post_volume.h"
 #include "devibe/version.h"
 
 namespace devibe::app {
@@ -484,6 +485,8 @@ void Editor::update(float dt) {
 
 void Editor::lookFromAxis(int axis, bool positive) {
   const AxisView v = axisView(axis, positive);
+  // remember where we were, only the first time (clicking X then Y still goes back to the start)
+  if (!beforeAxes_) beforeAxes_ = SavedView{camera_.yawDeg, camera_.pitchDeg, camera_.orthoHeight, camera_.orthographic};
   viewTurn_.fromYaw = camera_.yawDeg;
   viewTurn_.fromPitch = camera_.pitchDeg;
   viewTurn_.toYaw = camera_.yawDeg + wrapDegrees(v.yawDeg - camera_.yawDeg);  // the short way round
@@ -494,7 +497,22 @@ void Editor::lookFromAxis(int axis, bool positive) {
     camera_.orthographic = true;  // straight views are easier to read without perspective (like Blender/Unreal)
     orthoFromAxes_ = true;
   }
-  setStatus(std::string(v.nameJa) + " から見ています（回すと元の見え方に戻ります）");
+  setStatus(std::string(v.nameJa) + " から見ています（軸を中クリックで元の視点に戻ります）");
+}
+
+void Editor::restoreViewBeforeAxes() {
+  if (!beforeAxes_) return;
+  const SavedView b = *beforeAxes_;
+  beforeAxes_.reset();
+  viewTurn_.fromYaw = camera_.yawDeg;
+  viewTurn_.fromPitch = camera_.pitchDeg;
+  viewTurn_.toYaw = camera_.yawDeg + wrapDegrees(b.yawDeg - camera_.yawDeg);
+  viewTurn_.toPitch = b.pitchDeg;
+  viewTurn_.t = 0.0f;
+  camera_.orthographic = b.orthographic;  // perspective or parallel, as it was
+  camera_.orthoHeight = b.orthoHeight;
+  orthoFromAxes_ = false;
+  setStatus(b.orthographic ? "元の視点に戻しました（平行投影）" : "元の視点に戻しました（透視投影）");
 }
 
 void Editor::updateViewTurn(float dt) {
@@ -514,6 +532,7 @@ void Editor::updateCameraControls(float dt, bool allowKeys, bool allowMouse) {
     if (in.down(Key::E)) camera_.yawDeg += 90.0f * dt;
     camera_.yawDeg = wrapDegrees(camera_.yawDeg);
     viewTurn_.t = 1.0f;
+    beforeAxes_.reset();  // turned by hand: this is the new view
     if (orthoFromAxes_) {
       camera_.orthographic = false;
       orthoFromAxes_ = false;
@@ -740,11 +759,17 @@ void Editor::render() {
   const float aspect = static_cast<float>(fbw) / static_cast<float>(fbh);
   renderer_.beginFrame(fbw, fbh, glm::vec4{0.66f, 0.80f, 0.92f, 1.0f});
   renderer_.setViewProjection(camera_.projection(aspect) * camera_.view());
+  // post process volumes: what applies where the camera looks (the player, or the edit focus)
+  const glm::vec3 eye = camera_.position();
+  render::PostProcessSettings post = postPreview_ ? scene::evaluatePostVolumes(reg_, camera_.target) : render::PostProcessSettings{};
+  if (post.autoFocus) post.focusDistance = glm::distance(eye, camera_.target);
+  renderer_.setPostProcess(post, eye);
   const ecs::Entity highlight = mode_ == Mode::Edit ? selected_ : ecs::kNullEntity;
   scene::renderSceneSystem(reg_, renderer_, camera_, assets_.meshes);
   scene::renderShapesSystem(reg_, renderer_, assets_, highlight, time_);
   if (mode_ == Mode::Edit) {
     scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
+    scene::renderVolumes(reg_, renderer_, assets_, highlight, time_);
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
   if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
@@ -772,7 +797,10 @@ void Editor::drawUi() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float r = 46.0f;
     const glm::vec2 center{vp->WorkPos.x + vp->WorkSize.x - r - 30.0f, vp->WorkPos.y + vp->WorkSize.y - r - 70.0f};
-    if (auto v = drawViewAxes(camera_.view(), center, r, ja)) {
+    bool middle = false;
+    const auto v = drawViewAxes(camera_.view(), center, r, ja, &middle);
+    if (middle) restoreViewBeforeAxes();
+    if (v) {
       for (int a = 0; a < 3; ++a) {
         for (bool pos : {true, false}) {
           const AxisView c = axisView(a, pos);
@@ -846,6 +874,11 @@ void Editor::drawToolPanel(bool ja) {
       ImGui::SliderFloat("##grid", &settings_.gridSize, 0.25f, 2.0f, "%.2f m");
     }
     if (tool_ == Tool::Place) ImGui::Text("%s %.0f deg  (R)", T(ja, "置く向き:", "Place yaw:"), placeYawDeg_);
+
+    ImGui::SeparatorText(T(ja, "見た目（ポストプロセス）", "Look (post process)"));
+    if (ImGui::Button(T(ja, "HD-2D 風の箱を置く", "Add HD-2D volume"), ImVec2{half, 0})) addHd2dVolume();
+    ImGui::SameLine();
+    ImGui::Checkbox(T(ja, "編集中も反映", "Preview"), &postPreview_);
 
     ImGui::SeparatorText(T(ja, "元に戻す", "History"));
     ImGui::BeginDisabled(!history_.canUndo());
@@ -925,10 +958,85 @@ void Editor::drawInterchange(bool ja, float full) {
   ImGui::TextDisabled("exports/%s", toUtf8(exportDir().filename()).c_str());
 }
 
+ecs::Entity Editor::addHd2dVolume() {
+  scene::ObjectData o = scene::makeDefaultObject(PrefabKind::PostVolume,
+                                                 glm::vec3{std::round(camera_.target.x) + 2.0f, 0.0f, std::round(camera_.target.z) + 2.0f});
+  o.volume.unbound = true;  // the whole scene; untick in the panel to limit it to the box
+  o.volume.settings = render::hd2dPreset();
+  selected_ = scene::spawnObject(reg_, assets_, o);
+  commitEdit();
+  setStatus("HD-2D 風の箱を置きました。右の「選んだ物」で数値を変えられます");
+  return selected_;
+}
+
+void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
+  render::PostProcessSettings& s = v.settings;
+  ImGui::PushItemWidth(-190);
+  auto slider = [&](const char* jaLabel, const char* en, float* value, float lo, float hi, const char* fmt = "%.2f") {
+    ImGui::SliderFloat(T(ja, jaLabel, en), value, lo, hi, fmt);
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+  };
+  auto color = [&](const char* jaLabel, const char* en, glm::vec3* value) {
+    ImGui::ColorEdit3(T(ja, jaLabel, en), glm::value_ptr(*value), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+  };
+  ImGui::Spacing();
+  ImGui::SeparatorText(T(ja, "見た目の箱（ポストプロセス）", "Post process volume"));
+  if (ImGui::Button(T(ja, "HD-2D 風にする", "HD-2D look"))) {
+    s = render::hd2dPreset();
+    done = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button(T(ja, "何もしない値に戻す", "Reset"))) {
+    s = render::PostProcessSettings{};
+    done = true;
+  }
+  if (ImGui::Checkbox(T(ja, "シーン全体に効かせる", "Infinite extent (unbound)"), &v.unbound)) done = true;
+  ImGui::BeginDisabled(v.unbound);
+  slider("境目のなじみ (m)", "Blend distance", &v.blendDistance, 0.0f, 10.0f, "%.1f m");
+  ImGui::EndDisabled();
+  ImGui::InputInt(T(ja, "優先度（大きいほど上）", "Priority"), &v.priority);
+  done |= ImGui::IsItemDeactivatedAfterEdit();
+  ImGui::TextDisabled("%s", T(ja, "カメラが見ている所（プレイヤー）が箱の中にあると効きます", "Applies where the camera looks (the player)"));
+
+  if (ImGui::CollapsingHeader(T(ja, "ライト", "Light"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    color("日の光の色", "Sun color", &s.sunColor);
+    slider("日の光の強さ", "Sun intensity", &s.sunIntensity, 0.0f, 3.0f);
+    color("まわりの光の色", "Ambient color", &s.ambientColor);
+    slider("まわりの光の強さ", "Ambient intensity", &s.ambientIntensity, 0.0f, 3.0f);
+  }
+  if (ImGui::CollapsingHeader(T(ja, "色味", "Color grading"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    slider("明るさ（段）", "Exposure", &s.exposure, -3.0f, 3.0f);
+    slider("コントラスト", "Contrast", &s.contrast, 0.5f, 2.0f);
+    slider("鮮やかさ", "Saturation", &s.saturation, 0.0f, 2.0f);
+    slider("色温度（青←→橙）", "Temperature", &s.temperature, -1.0f, 1.0f);
+    color("色フィルター", "Color filter", &s.colorFilter);
+  }
+  if (ImGui::CollapsingHeader(T(ja, "ブルーム（光のにじみ）", "Bloom"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    slider("強さ", "Intensity", &s.bloomIntensity, 0.0f, 3.0f);
+    slider("光り始める明るさ", "Threshold", &s.bloomThreshold, 0.0f, 1.0f);
+    slider("広がり", "Radius", &s.bloomRadius, 0.1f, 4.0f);
+  }
+  if (ImGui::CollapsingHeader(T(ja, "被写界深度（ぼかし）", "Depth of field"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    slider("ぼかしの強さ", "Amount", &s.dofAmount, 0.0f, 1.0f);
+    if (ImGui::Checkbox(T(ja, "ピントをプレイヤーに合わせる", "Focus on the player"), &s.autoFocus)) done = true;
+    ImGui::BeginDisabled(s.autoFocus);
+    slider("ピントの距離", "Focus distance", &s.focusDistance, 0.5f, 60.0f, "%.1f m");
+    ImGui::EndDisabled();
+    slider("くっきり見える幅", "Focus range", &s.focusRange, 0.0f, 30.0f, "%.1f m");
+    slider("上下のぼかし（ミニチュア風）", "Tilt shift", &s.tiltShift, 0.0f, 1.0f);
+  }
+  if (ImGui::CollapsingHeader(T(ja, "周辺を暗く", "Vignette"), ImGuiTreeNodeFlags_DefaultOpen))
+    slider("強さ", "Intensity", &s.vignette, 0.0f, 1.0f);
+  ImGui::PopItemWidth();
+}
+
 void Editor::drawInspector(bool ja) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 10}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
-  ImGui::SetNextWindowSizeConstraints(ImVec2{330, 0}, ImVec2{330, 10000});
+  const bool volume = reg_.valid(selected_) && reg_.has<scene::PostVolume>(selected_);
+  const float width = volume ? 430.0f : 330.0f;  // the volume's labels are longer
+  ImGui::SetNextWindowSizeConstraints(ImVec2{width, 0}, ImVec2{width, vp->WorkSize.y - 60.0f});
   ImGui::Begin(T(ja, "選んだ物###inspector", "Selected###inspector"), nullptr,
                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
 
@@ -973,6 +1081,7 @@ void Editor::drawInspector(bool ja) {
 
     ImGui::ColorEdit4(T(ja, "色", "Color"), glm::value_ptr(so.color), ImGuiColorEditFlags_AlphaBar);
     done |= ImGui::IsItemDeactivatedAfterEdit();
+    if (auto* v = reg_.tryGet<scene::PostVolume>(selected_)) drawVolumeInspector(ja, *v, done);
     ImGui::PopItemWidth();
     if (done) commitEdit();
 
