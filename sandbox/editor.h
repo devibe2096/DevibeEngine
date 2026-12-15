@@ -226,6 +226,7 @@ class Editor {
   std::string addNodeChoice_ = "Node3D";
   nodes::NodeId renaming_ = nodes::kNoNode;
   char renameBuf_[128] = {};
+  char inspectorFilter_[64] = {};  // "search" at the top of the inspector: only properties with these letters show
   char inspectorName_[128] = {};
   nodes::NodeId inspectorNameFor_ = nodes::kNoNode;
   nodes::NodeId scrollToNode_ = nodes::kNoNode;
@@ -308,6 +309,7 @@ class Editor {
   // Unreal-like layout: outliner and details on the right, content browser at the bottom
   bool showContent_ = true;
   int contentFolder_ = -1;  // index into project::standardFolders(), -1 = everything
+  char contentFilter_[64] = {};  // "search" in the content browser: only files with these letters in the name show
   std::vector<project::Asset> assets_list_;
   float assetsAge_ = 1e9f;  // seconds since the list was read
   std::filesystem::path pendingOpen_;  // a scene waiting for "unsaved changes?" to be answered

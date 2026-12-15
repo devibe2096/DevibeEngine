@@ -19,6 +19,7 @@
 #include "devibe/platform/window.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
+#include "devibe/ui/theme.h"
 #include "editor.h"
 #include "modules.h"
 
@@ -34,6 +35,39 @@ std::string classLabel(bool ja, const std::string& type) {
 }
 
 constexpr const char* kDragPayload = "DEVIBE_NODE";
+
+// The color of the small square in front of a node's name: what kind of thing it is, at a glance
+// (the same colors as the place panel and the content browser use).
+ImVec4 chipColor(const nodes::Node& n) {
+  const nodes::ClassDB& db = nodes::ClassDB::instance();
+  const std::string& t = n.type();
+  auto isA = [&](const char* base) { return db.exists(base) && db.isA(t, base); };
+  if (isA("Light3D")) return ui::palette().accentYellow;
+  if (isA("PostProcessVolume3D")) return ui::palette().accentPurple;
+  if (isA("Sequence") || isA("Camera3D") || isA("Camera2D")) return ui::assetColor(ui::AssetColor::Sequence);
+  if (t.find("Particle") != std::string::npos) return ui::assetColor(ui::AssetColor::Particle);
+  if (t.find("Collision") != std::string::npos) return ui::palette().accentGreen;
+  if (t.find("AudioStream") != std::string::npos) return ui::assetColor(ui::AssetColor::Audio);
+  if (isA("Player3D")) return ui::palette().accentPink;
+  if (isA("VisualInstance3D")) return ui::assetColor(ui::AssetColor::Mesh);
+  switch (n.family()) {
+    case nodes::Family::Spatial3D: return ui::palette().accentRed;
+    case nodes::Family::Canvas2D: return ui::palette().accentBlue;
+    case nodes::Family::Control: return ui::assetColor(ui::AssetColor::Ui);
+    default: break;
+  }
+  return ui::palette().accentGray;
+}
+
+// "sun" finds "Sun": letters are compared without their case (other writing systems as they are).
+bool containsNoCase(const std::string& text, const std::string& part) {
+  auto lower = [](std::string s) {
+    for (char& c : s)
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+  };
+  return lower(text).find(lower(part)) != std::string::npos;
+}
 }  // namespace
 
 // ---------------------------------------------------------------- 3D view: diamonds for non-object nodes
@@ -207,7 +241,31 @@ void Editor::drawSceneDock(bool ja) {
     ImGui::EndPopup();
   };
 
+  // The round mark at the right end of a row: filled = shown, a ring = hidden. A click shows / hides
+  // the node (and with it its children), like the eye in Unreal's Outliner.
+  auto visibilityMark = [&](nodes::Node& n) {
+    if (renaming_ == n.id() || !nodes::ClassDB::instance().property(n.type(), "visible")) return;
+    const float size = ImGui::GetFrameHeight();
+    const float scrollbar = ImGui::GetScrollMaxY() > 0.0f ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+    ImGui::SameLine(ImGui::GetWindowWidth() - scrollbar - size - 2.0f);
+    const bool shown = n.getBool("visible");
+    if (ImGui::InvisibleButton("##visible", ImVec2{size, size})) {
+      n.set("visible", !shown);
+      changed = true;
+    }
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) ImGui::SetTooltip("%s", shown ? T(ja, "表示中（クリックで隠す）", "Shown (click to hide)") : T(ja, "隠している（クリックで表示）", "Hidden (click to show)"));
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    const ImVec2 middle{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f};
+    const ImVec4& tone = hovered ? ui::palette().accentWhite : ui::palette().foregroundDim;
+    const ImU32 color = ImGui::ColorConvertFloat4ToU32(tone);
+    if (shown && nodes::isVisibleInTree(n)) ImGui::GetWindowDrawList()->AddCircleFilled(middle, size * 0.17f, color);
+    else ImGui::GetWindowDrawList()->AddCircle(middle, size * 0.17f, color, 0, shown ? 1.0f : 1.6f);  // (a thin ring: hidden by a parent)
+  };
+
   auto rowLabel = [&](nodes::Node& n) {
+    ImGui::SameLine(0.0f, 0.0f);
+    ui::colorChip(chipColor(n));
     if (renaming_ == n.id()) {
       ImGui::SetNextItemWidth(-1);
       if (ImGui::IsWindowAppearing() || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
@@ -224,9 +282,19 @@ void Editor::drawSceneDock(bool ja) {
       }
       return;
     }
+    const bool shown = nodes::isVisibleInTree(n);
+    // (the words stop before the show / hide mark at the right end of the row)
+    const float mark = ImGui::GetFrameHeight();
+    const float scrollbar = ImGui::GetScrollMaxY() > 0.0f ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::PushClipRect(ImVec2{at.x - 2.0f, at.y - 2.0f},
+                        ImVec2{ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - scrollbar - mark - 6.0f, at.y + mark + 2.0f}, true);
+    ImGui::AlignTextToFramePadding();
+    if (shown) ImGui::TextUnformatted(n.name().c_str());
+    else ImGui::TextDisabled("%s", n.name().c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled("%s%s", classLabel(ja, n.type()).c_str(),
-                        nodes::isVisibleInTree(n) ? "" : T(ja, "  （隠れている）", "  (hidden)"));
+    ImGui::TextDisabled("%s%s", classLabel(ja, n.type()).c_str(), shown ? "" : T(ja, "  （隠れている）", "  (hidden)"));
+    ImGui::PopClipRect();
   };
 
   auto clickAndDrag = [&](nodes::Node& n) {
@@ -256,17 +324,21 @@ void Editor::drawSceneDock(bool ja) {
     }
   };
 
-  ImGui::BeginChild("##tree");
+  int listed = 0;
+  ImGui::BeginChild("##tree", ImVec2{0, -ImGui::GetFrameHeightWithSpacing()});
   if (!filter.empty()) {
-    // flat list of the matches, with where they are
+    // flat list of the matches, with where they are (the name, the kind or its Japanese name; any case)
     for (nodes::Node* n : tree_.all()) {
-      if (n->name().find(filter) == std::string::npos && n->type().find(filter) == std::string::npos) continue;
+      if (!containsNoCase(n->name(), filter) && !containsNoCase(n->type(), filter) && !containsNoCase(classLabel(true, n->type()), filter)) continue;
+      ++listed;
       ImGui::PushID(static_cast<int>(n->id()));
+      ui::colorChip(chipColor(*n));
       ImGui::Selectable(n->path().c_str(), n->id() == selNode_);
       clickAndDrag(*n);
       contextMenu(*n);
       ImGui::PopID();
     }
+    if (listed == 0) ImGui::TextDisabled("%s", T(ja, "（その名前のノードはありません）", "(no node with that name)"));
   } else {
     std::function<void(nodes::Node&)> row = [&](nodes::Node& n) {
       ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick |
@@ -282,10 +354,12 @@ void Editor::drawSceneDock(bool ja) {
       if (selNode_ && n.childCount() > 0) {
         if (const nodes::Node* s = tree_.find(selNode_); s && n.isAncestorOf(*s)) ImGui::SetNextItemOpen(true);
       }
-      const bool open = ImGui::TreeNodeEx("##node", flags, "%s", renaming_ == n.id() ? "" : n.name().c_str());
+      ImGui::SetNextItemAllowOverlap();  // (the show / hide mark at the right end takes its own clicks)
+      const bool open = ImGui::TreeNodeEx("##node", flags | ImGuiTreeNodeFlags_FramePadding, "%s", "");
       clickAndDrag(n);
       contextMenu(n);
       rowLabel(n);
+      visibilityMark(n);
       if (open) {
         // children may be added or removed by the menu: copy the list first
         std::vector<nodes::Node*> kids;
@@ -301,6 +375,15 @@ void Editor::drawSceneDock(bool ja) {
   if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
     selectNode(nodes::kNoNode);
   ImGui::EndChild();
+  // how many there are, like the line under Unreal's Outliner
+  {
+    const int total = static_cast<int>(tree_.size());
+    char line[160];
+    if (!filter.empty()) std::snprintf(line, sizeof(line), ja ? "ノード %d 個のうち %d 個を表示" : "%d nodes, %d shown", total, listed);
+    else std::snprintf(line, sizeof(line), ja ? "ノード %d 個%s" : "%d nodes%s", total, tree_.find(selNode_) ? T(ja, "（1 個を選択中）", " (1 selected)") : "");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", line);
+  }
 
   const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
   if (focused && selNode_ && ImGui::IsKeyPressed(ImGuiKey_Delete)) toDelete = selNode_;

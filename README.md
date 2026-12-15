@@ -24,9 +24,10 @@ AI がコードを変えると、エディターの右上に「新しいコー�
 - 選んだ物にはハンドルが出る（Unreal と同じ）: W 移動 / E 回転 / R 大きさ / Q ハンドルなし。マス目に合わせるが入っていればハンドルも吸着する
 - パネルの並びは Godot と同じ: 左上「シーン」（ノードの木）、左下「FileSystem」、右「インスペクター」、下「コンテンツ・コンソール」。どれもタブをドラッグして動かせる
 - シーンはすべてノードの木（Godot 風）。3D・2D・ゲームの UI を同じ木に入れる。「+ ノードを追加」（Ctrl+A）で種類を選んで足し、ドラッグで親を変える。右クリックで名前の変更・複製・コピー・貼り付けなど
-- シーンの木かビューで選んだノードのプロパティが「インスペクター」に出て、その場で変えられる。詳しくは [docs/nodes.md](docs/nodes.md)
+- シーンの木かビューで選んだノードのプロパティが「インスペクター」に出て、その場で変えられる。上の「プロパティを探す」で絞り込める。詳しくは [docs/nodes.md](docs/nodes.md)
+- シーンの木は、名前の前の色で種類が分かり、右端の丸印をクリックすると表示・非表示が切り替わる
 - ビューの上の「2D / 3D」で切り替え（Ctrl+F1 / Ctrl+F2）。2D・UI のノードを選ぶと自動で 2D ビューになる
-- 下の「コンテンツ」（Ctrl+Space で出す・隠す）にプロジェクトのファイルが種類ごとに並ぶ。シーンはダブルクリックでこのエディターで開く、他はいつものアプリで開く
+- 下の「コンテンツ」（Ctrl+Space で出す・隠す）にプロジェクトのファイルが種類ごとに並ぶ（名前で探せる）。シーンとマテリアルはダブルクリックでこのエディターで開く、他はいつものアプリで開く
 - Ctrl+Z で元に戻す、Ctrl+Y でやり直す
 - 視点（Godot と同じ）: 中ドラッグで回る、Shift + 中ドラッグで平行に動く、Ctrl + 中ドラッグ・ホイールで寄る・離れる、
   右ボタンを押したまま見回して WASD で飛ぶ（Q / E で下 / 上、Shift で速く）、Alt + 左ドラッグは中ドラッグの代わり、F で選んだ物へ
@@ -35,6 +36,7 @@ AI がコードを変えると、エディターの右上に「新しいコー�
 - 右下の軸: 玉をクリックでその向きから真っすぐ見る（平行投影になる）。軸を中クリックで、軸を押す前の視点と投影（透視／平行）に戻る
 - 置く物には土ブロック・草ブロックもある（模様はシェーダーが作るので画像ファイルなし）
 - 見た目（HD-2D 風など）は「見た目の箱」で変える。太陽光・ポイント・スポット・空の光も置ける。詳しくは [docs/post-process.md](docs/post-process.md)
+- 太陽の光の「影を落とす」で形の影が出る。見た目の箱には、映画風のトーンマッパー（ACES）・色収差・フィルムグレイン・すき間の陰（AO）もある。詳しくは [docs/rendering.md](docs/rendering.md)
 - 保存: Ctrl+S または「保存」ボタン → `scenes/名前.scene.json`。`scenes/main.scene.json` は起動時に自動で開く
 - F1: パネルの表示切替 / F2: コードを見る画面
 
@@ -73,6 +75,18 @@ AI がコードを変えると、エディターの右上に「新しいコー�
 プレイ中、ゲームの上に UI（HUD）が重なる。中身は `projects/starter/ui/hud.ui.json`（Canvas Conductor の書き出しと同じ形）。
 F3 で出す・隠す。詳しくは [docs/ui-layer.md](docs/ui-layer.md)。
 
+### Unreal Engine にならった機能
+
+どれも外せるモジュールで、3D でも 2D でも使える。ノードとして足し、インスペクターで調整する。
+
+- エフェクト（Niagara 風の GPU パーティクル）: 「+ 追加」→「エフェクト」から火・煙・雨などを置く。[docs/particles.md](docs/particles.md)
+- カットシーン（Sequencer 風）: 下の「シーケンサー」タブのタイムラインに、動きやカメラを並べる。[docs/sequencer.md](docs/sequencer.md)
+- マテリアル（ノードで作る材質）: 「ウィンドウ」→「マテリアルエディター」、またはコンテンツのマテリアルをダブルクリック。[docs/materials.md](docs/materials.md)
+- 当たり判定（チャンネル・応答・プリセット）: 形のノードを足して、何に当たるかを選ぶ。[docs/collision.md](docs/collision.md)
+- 影・トーンマッパーなどの描画: [docs/rendering.md](docs/rendering.md)
+
+エディターの色と部品は UE5 のエディターにならっている（暗い灰色に青の選択色）。パネルの並びは「ウィンドウ」→「レイアウト」で Godot 風と Unreal 風を切り替えられる。
+
 ### 他のエンジンへ渡す
 
 「書き出す」で `exports/<シーン名>/` に、シーン全体・選んだ物・部品1つずつの glTF、置いた物の一覧 CSV、数値の JSON ができる。
@@ -96,7 +110,7 @@ engine/
   src/platform/                    ウィンドウとキーボード（GLFW）
   include/devibe/nodes/             ノードの木（Godot 風）・種類とプロパティの一覧（ClassDB）・2D/UI の描く順番
   include/devibe/scene/node_world.h ノードの木と 3D の世界（ECS）をつなぐ
-engine/modules/                    外せる機能（2d・ui・animation・audio）。外し方は docs/modules.md
+engine/modules/                    外せる機能（2d・ui・animation・audio・particles・collision・material・sequencer）。外し方は docs/modules.md
 sandbox/editor.cpp                 シーンエディタ（配置ツール・保存）
 sandbox/scene_dock.cpp, inspector.cpp  シーンドックとインスペクター
 sandbox/view_nav.cpp, view_2d.cpp  3D ビューのカメラ（Godot 風）と 2D ビュー

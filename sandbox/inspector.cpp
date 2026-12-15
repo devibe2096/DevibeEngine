@@ -23,6 +23,16 @@ namespace devibe::app {
 
 namespace {
 const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
+
+// "pos" finds "Position": letters are compared without their case (other writing systems as they are).
+bool containsNoCase(const std::string& text, const std::string& part) {
+  auto lower = [](std::string s) {
+    for (char& c : s)
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+  };
+  return lower(text).find(lower(part)) != std::string::npos;
+}
 }  // namespace
 
 bool Editor::inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo& p) {
@@ -196,6 +206,16 @@ void Editor::drawNodeInspector(bool ja) {
   ImGui::TextDisabled("%s  (%s)", cls ? (ja ? cls->labelJa.c_str() : cls->name.c_str()) : n->type().c_str(), n->type().c_str());
   if (cls && !cls->descriptionJa.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cls->descriptionJa.c_str());
 
+  // search, like the box at the top of Unreal's Details panel: only the properties whose name
+  // (as shown, or the real one) has these letters
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  ImGui::InputTextWithHint("##propsearch", T(ja, "プロパティを探す（例: 位置、shadow）", "Search properties"), inspectorFilter_, sizeof(inspectorFilter_));
+  const std::string search = inspectorFilter_;
+  auto wanted = [&](const nodes::PropertyInfo& p) {
+    return search.empty() || containsNoCase(p.name, search) || containsNoCase(p.labelJa, search) || containsNoCase(p.group, search);
+  };
+  int found = 0;
+
   // sections: the node's own class first, "Node" last (like Godot)
   std::vector<const nodes::ClassInfo*> chain;
   for (const nodes::ClassInfo* c = cls; c && chain.size() < 64; c = c->parent.empty() ? nullptr : db.find(c->parent))
@@ -205,9 +225,10 @@ void Editor::drawNodeInspector(bool ja) {
     // properties redefined by a subclass are shown there, not here again
     std::vector<const nodes::PropertyInfo*> own;
     for (const nodes::PropertyInfo& p : c->properties)
-      if (db.property(n->type(), p.name) == &p && p.hint != nodes::Hint::Hidden) own.push_back(&p);
-    const bool volume = c->name == "PostProcessVolume3D";
+      if (db.property(n->type(), p.name) == &p && p.hint != nodes::Hint::Hidden && wanted(p)) own.push_back(&p);
+    const bool volume = c->name == "PostProcessVolume3D" && search.empty();  // (its sliders are not properties: shown when not searching)
     if (own.empty() && !volume) continue;
+    found += static_cast<int>(own.size());
     ImGui::PushID(c->name.c_str());
     if (ui::collapsingHeader((ja && !c->labelJa.empty() ? c->labelJa : c->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
       // One table per group of properties, with the group's name across the whole width above it.
@@ -244,8 +265,13 @@ void Editor::drawNodeInspector(bool ja) {
     ImGui::PopID();
   }
 
-  // what a module adds for this node (e.g. the collision answers per channel)
-  {
+  if (!search.empty() && found == 0) {
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", T(ja, "（その名前のプロパティはありません）", "(no property with that name)"));
+  }
+
+  // what a module adds for this node (e.g. the collision answers per channel); not while searching
+  if (search.empty()) {
     sandbox_modules::EditorHost host = moduleHost(ja);
     done |= sandbox_modules::inspectorExtras(*n, host);
   }
@@ -254,7 +280,7 @@ void Editor::drawNodeInspector(bool ja) {
   std::vector<std::string> unknown;
   for (const auto& [k, v] : n->values())
     if (!db.property(n->type(), k)) unknown.push_back(k);
-  if (!unknown.empty() && ui::collapsingHeader(T(ja, "知らないプロパティ（消さずに残します）", "Unknown properties (kept)"))) {
+  if (search.empty() && !unknown.empty() && ui::collapsingHeader(T(ja, "知らないプロパティ（消さずに残します）", "Unknown properties (kept)"))) {
     for (const std::string& k : unknown) ImGui::BulletText("%s", k.c_str());
   }
 

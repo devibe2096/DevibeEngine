@@ -1604,22 +1604,69 @@ void Editor::drawContentBrowser(bool ja) {
   ImGui::SameLine();
   if (ImGui::SmallButton(T(ja, "読み直す", "Refresh"))) assetsAge_ = 1e9f;
   ImGui::SameLine();
-  ImGui::TextDisabled("%s", T(ja, "ダブルクリックで開く（シーンはこのエディターで、他はいつものアプリで）",
-                              "Double-click: scenes open here, other files in their usual app"));
-  const float tileW = 150.0f;
+  ImGui::SetNextItemWidth(180.0f);
+  ImGui::InputTextWithHint("##contentsearch", T(ja, "名前で探す", "Search"), contentFilter_, sizeof(contentFilter_));
+  ImGui::SameLine();
+  ImGui::TextDisabled("%s", T(ja, "ダブルクリックで開く（シーンとマテリアルはこのエディターで、他はいつものアプリで）",
+                              "Double-click: scenes and materials open here, other files in their usual app"));
+  // what a file is, as Unreal's content browser shows it: a word and a colored line under the name
+  struct KindLook {
+    const char* ja;
+    const char* en;
+    ImVec4 color;
+  };
+  auto lookOf = [](project::AssetKind k) -> KindLook {
+    using project::AssetKind;
+    switch (k) {
+      case AssetKind::Scene: return {"シーン", "Scene", ui::assetColor(ui::AssetColor::Scene)};
+      case AssetKind::Material: return {"マテリアル", "Material", ui::assetColor(ui::AssetColor::Material)};
+      case AssetKind::Image: return {"画像", "Texture", ui::assetColor(ui::AssetColor::Texture)};
+      case AssetKind::Model: return {"モデル", "Mesh", ui::assetColor(ui::AssetColor::Mesh)};
+      case AssetKind::Audio: return {"音", "Sound", ui::assetColor(ui::AssetColor::Audio)};
+      case AssetKind::Ui: return {"UI", "UI", ui::assetColor(ui::AssetColor::Ui)};
+      case AssetKind::Script: return {"スクリプト", "Script", ui::assetColor(ui::AssetColor::Script)};
+      case AssetKind::Font: return {"フォント", "Font", ui::assetColor(ui::AssetColor::Font)};
+      case AssetKind::Data: return {"データ", "Data", ui::assetColor(ui::AssetColor::Data)};
+      case AssetKind::Other: break;
+    }
+    return {"ファイル", "File", ui::assetColor(ui::AssetColor::Other)};
+  };
+  auto lowered = [](std::string s) {
+    for (char& c : s)
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+  };
+  const std::string search = lowered(contentFilter_);
+  const float tileW = 150.0f, tileH = 58.0f;
   const int perRow = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (tileW + 8.0f)));
   int shown = 0;
   for (const auto& a : assets_list_) {
     if (contentFolder_ >= 0 && a.kind != folders[static_cast<std::size_t>(contentFolder_)].kind) continue;
     const std::string name = toUtf8(a.relative.filename());
     if (name == ".gitkeep") continue;
+    if (!search.empty() && lowered(name).find(search) == std::string::npos) continue;
     if (shown % perRow != 0) ImGui::SameLine();
     ++shown;
     ImGui::PushID(toUtf8(a.relative).c_str());
     const bool isScene = a.kind == project::AssetKind::Scene;
-    ImGui::Button((name + "##tile").c_str(), ImVec2{tileW, 44});
+    const KindLook look = lookOf(a.kind);
+    // the name without its endings ("gold.material.json" -> "gold"); the tooltip has the whole path
+    const std::string title = name.substr(0, name.find('.') == 0 ? std::string::npos : name.find('.'));
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::Button("##tile", ImVec2{tileW, tileH});
+    {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const float pad = 8.0f;
+      dl->PushClipRect(ImVec2{at.x + pad, at.y}, ImVec2{at.x + tileW - pad, at.y + tileH}, true);
+      dl->AddText(ImVec2{at.x + pad, at.y + 8.0f}, ImGui::GetColorU32(ImGuiCol_Text), title.c_str());
+      dl->AddText(ImVec2{at.x + pad, at.y + 8.0f + ImGui::GetTextLineHeight() + 3.0f}, ImGui::ColorConvertFloat4ToU32(ui::palette().foregroundDim),
+                  ja ? look.ja : look.en);
+      dl->PopClipRect();
+      dl->AddRectFilled(ImVec2{at.x + 1.0f, at.y + tileH - 4.0f}, ImVec2{at.x + tileW - 1.0f, at.y + tileH - 1.0f},
+                        ImGui::ColorConvertFloat4ToU32(look.color), 2.0f);
+    }
     if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("%s\n%.1f KB", toUtf8(a.relative).c_str(), static_cast<double>(a.bytes) / 1024.0);
+      ImGui::SetTooltip("%s\n%s  %.1f KB", toUtf8(a.relative).c_str(), ja ? look.ja : look.en, static_cast<double>(a.bytes) / 1024.0);
       if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         const fs::path full = project_.dir / a.relative;
         if (isScene) requestOpenScene(full, false);
@@ -1633,7 +1680,9 @@ void Editor::drawContentBrowser(bool ja) {
     }
     ImGui::PopID();
   }
-  if (shown == 0) ImGui::TextDisabled("%s", T(ja, "（ここにはまだファイルがありません）", "(no files here yet)"));
+  if (shown == 0)
+    ImGui::TextDisabled("%s", search.empty() ? T(ja, "（ここにはまだファイルがありません）", "(no files here yet)")
+                                              : T(ja, "（その名前のファイルはありません）", "(no file with that name)"));
   ImGui::EndChild();
   ImGui::End();
 }
