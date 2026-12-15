@@ -145,6 +145,7 @@ TEST_CASE(filter_words_and_wildcards) {
 
 TEST_CASE(list_and_find_files) {
   const Project p = freshProject("list");
+  fs::remove(p.dir / "scenes" / "main.scene.json");  // a new project's empty stage: not part of this count
   std::ofstream(p.dir / "scenes" / "b.scene.json") << "{}";
   std::ofstream(p.dir / "scenes" / "A.scene.json") << "{}";
   fs::create_directories(p.dir / "scenes" / "zone");

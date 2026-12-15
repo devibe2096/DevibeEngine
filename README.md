@@ -52,7 +52,7 @@ AI がコードを変えると、エディターの右上に「新しいコー�
 
 ### プロジェクト
 
-起動すると、最近のプロジェクトの一覧が出る（Unreal / Godot と同じ）。「作って開く」で新しく作るか、「開く…」でフォルダーを選ぶ。
+起動すると、最近のプロジェクトの一覧が出る（Unreal / Godot と同じ）。「作って開く」で新しく作るか、「開く…」でフォルダーを選ぶ。新しく作ったプロジェクトは、空のステージ（地面とプレイヤーだけの `scenes/main.scene.json`）が開いた状態で始まる。
 プロジェクトはフォルダー 1 つで、種類ごとに置き場所が決まっている（scenes / ui / images / models / audio / scripts / fonts / data / input.json）。
 見本は `projects/starter`。決まりは `engine/include/devibe/project/project.h` と、各プロジェクトの README.md。
 

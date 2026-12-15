@@ -56,7 +56,8 @@ struct Project {
 bool isProjectFolder(const std::filesystem::path& dir);
 std::optional<Project> loadProject(const std::filesystem::path& dir, std::string* error = nullptr);
 bool saveProject(const Project& project, std::string* error = nullptr);
-// Makes a new project folder with the standard layout (fails if the folder has files in it).
+// Makes a new project folder with the standard layout and an empty stage as the main scene
+// (scenes/main.scene.json: only the player). Fails if the folder has files in it.
 std::optional<Project> createProject(const std::filesystem::path& dir, const std::string& name,
                                      const std::string& engineVersion, std::string* error = nullptr);
 

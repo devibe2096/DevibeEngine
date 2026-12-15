@@ -3,6 +3,7 @@
 #include <fstream>
 
 #include "devibe/project/project.h"
+#include "devibe/scene/scene_data.h"
 #include "test_framework.h"
 
 using namespace devibe::project;
@@ -31,6 +32,13 @@ TEST_CASE(create_open_and_list_a_project) {
   CHECK(again && again->name == "テストのゲーム" && again->mainScene == "scenes/main.scene.json");
   CHECK(again && again->engineVersion == "0.1.9");
 
+  // a new project starts with an empty stage as its main scene: only the player
+  devibe::scene::SceneData stage;
+  const std::u8string mainScene = p->path(p->mainScene).u8string();
+  CHECK(devibe::scene::loadSceneFile(std::string(mainScene.begin(), mainScene.end()), stage, &error));
+  CHECK(stage.objects.size() == 1);
+  CHECK(!stage.objects.empty() && stage.objects[0].kind == devibe::scene::PrefabKind::Player);
+
   std::ofstream(dir / "images" / "tree.png") << "x";
   std::ofstream(dir / "scenes" / "main.scene.json") << "{}";
   std::ofstream(dir / "ui" / "hud.ui.json") << "{}";
@@ -49,6 +57,17 @@ TEST_CASE(create_open_and_list_a_project) {
   // a folder that already has files is not turned into a project
   CHECK(!createProject(dir, "again", "0.1", &error));
   CHECK(!error.empty());
+}
+
+TEST_CASE(new_project_in_a_japanese_folder_has_its_empty_stage) {
+  const fs::path dir = freshDir("x") .parent_path() / fs::path(u8"新しいフォルダー") / "MyGame";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  std::string error;
+  auto p = createProject(dir, "MyGame", "0.1", &error);
+  CHECK(p.has_value());
+  CHECK(fs::is_regular_file(dir / "scenes" / "main.scene.json"));
+  CHECK(!fs::exists(dir / "scenes" / "main.scene.json.tmp"));
 }
 
 TEST_CASE(not_a_project) {

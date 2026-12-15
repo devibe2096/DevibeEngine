@@ -1,6 +1,8 @@
 #define _CRT_SECURE_NO_WARNINGS  // getenv
 #include "devibe/project/project.h"
 
+#include "devibe/scene/scene_data.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -162,6 +164,11 @@ std::optional<Project> createProject(const fs::path& dir, const std::string& nam
   writeAll(p.dir / "README.md", kProjectReadme);
   writeAll(p.dir / ".gitignore", "/exports/\n");
   if (!saveProject(p, error)) return std::nullopt;
+  // An empty stage (the ground and the player, nothing else) as the main scene, so the editor
+  // opens straight into it instead of an unsaved sample.
+  scene::SceneData stage;
+  stage.objects.push_back(scene::makeDefaultObject(scene::PrefabKind::Player));
+  if (!scene::saveSceneFile(toUtf8(p.path(p.mainScene)), stage, error)) return std::nullopt;
   return p;
 }
 

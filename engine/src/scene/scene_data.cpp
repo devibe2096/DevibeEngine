@@ -222,7 +222,8 @@ bool saveSceneFile(const std::string& path, const SceneData& scene, std::string*
   std::error_code ec;
   if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
   // write to a temp file first, then replace: a crash never leaves a half-written scene
-  const std::filesystem::path tmp = p.string() + ".tmp";
+  std::filesystem::path tmp = p;  // not p.string(): that breaks on names outside the ANSI code page
+  tmp += ".tmp";
   {
     std::ofstream f(tmp, std::ios::binary);
     if (!f) {
