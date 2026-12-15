@@ -77,23 +77,112 @@ function Repair-MovedBuild([string]$preset) {
   Write-Host "移しました: $old （新しいビルドで動いたら消してかまいません）" -ForegroundColor Cyan
 }
 
+# 0:07 / 2:35
+function Format-Elapsed([TimeSpan]$t) { '{0}:{1:00}' -f [int][Math]::Floor($t.TotalMinutes), $t.Seconds }
+
+# Runs a program and shows that it is still working: a turning mark, the stage and the time so far
+# (in a real window, redrawn on one line; when the output goes to a file or another program,
+# a plain line every 5 seconds). -ShowOutput prints the program's lines as they come; without it
+# they are kept and only the newest one is shown next to the mark. Returns @{ Code; Lines }.
+function Invoke-WithProgress([string]$stage, [string]$file, [string]$arguments, [switch]$ShowOutput) {
+  Write-Host ''
+  Write-Host "=== $stage ===" -ForegroundColor Cyan
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $file
+  $psi.Arguments = $arguments
+  $psi.WorkingDirectory = $root
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $enc = [Console]::OutputEncoding   # what the programs write in (same as running them directly)
+  $psi.StandardOutputEncoding = $enc
+  $psi.StandardErrorEncoding = $enc
+  $p = [System.Diagnostics.Process]::Start($psi)
+
+  $lines = New-Object System.Collections.Generic.List[string]
+  $readers = @($p.StandardOutput, $p.StandardError)
+  $tasks = @($readers[0].ReadLineAsync(), $readers[1].ReadLineAsync())
+  $frames = '|', '/', '-', '\'
+  $i = 0
+  $last = ''
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $plain = [Console]::IsOutputRedirected
+  $nextPlain = 5
+  $width = 79
+  try { $width = [Math]::Max(40, [Console]::WindowWidth - 1) } catch {}
+  $clear = { if (-not $plain) { Write-Host ("`r" + (' ' * $width) + "`r") -NoNewline } }
+  $exitedAt = $null
+
+  while ($tasks[0] -or $tasks[1]) {
+    $got = $false
+    for ($k = 0; $k -lt 2; $k++) {
+      $t = $tasks[$k]
+      if ($t -and $t.IsCompleted) {
+        $line = $t.Result
+        if ($null -eq $line) { $tasks[$k] = $null; continue }
+        $lines.Add($line)
+        if ($line.Trim()) { $last = $line.Trim() }
+        if ($ShowOutput) { & $clear; Write-Host $line }
+        $tasks[$k] = $readers[$k].ReadLineAsync()
+        $got = $true
+      }
+    }
+    if ($got) { continue }
+    # a program can leave helper processes holding the output open: stop waiting soon after it ends
+    if ($p.HasExited) {
+      if (-not $exitedAt) { $exitedAt = $sw.Elapsed }
+      elseif (($sw.Elapsed - $exitedAt).TotalSeconds -gt 3) { break }
+    }
+    $time = Format-Elapsed $sw.Elapsed
+    if ($plain) {
+      if ($sw.Elapsed.TotalSeconds -ge $nextPlain) {
+        Write-Host "  ... $stage  $time 経過"
+        $nextPlain += 5
+      }
+    } else {
+      $text = "  $($frames[$i % 4]) $stage  $time 経過"
+      if (-not $ShowOutput -and $last) { $text += "  $last" }
+      if ($text.Length -gt $width) { $text = $text.Substring(0, $width) }
+      Write-Host ("`r" + $text.PadRight($width)) -NoNewline -ForegroundColor DarkCyan
+      $i++
+    }
+    Start-Sleep -Milliseconds 150
+  }
+  $p.WaitForExit()
+  & $clear
+  $ok = $p.ExitCode -eq 0
+  Write-Host ("  {0} {1}  {2}" -f $(if ($ok) { '済み' } else { '失敗' }), $stage, (Format-Elapsed $sw.Elapsed)) `
+    -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
+  return @{ Code = $p.ExitCode; Lines = $lines }
+}
+
 function Build([string]$preset, [string]$buildPreset) {
   # The build log is kept so the in-app code viewer can list errors and jump to them.
   $log = Join-Path $root 'build\last_build.log'
   Repair-MovedBuild $preset
-  Write-Host ''
-  Write-Host "=== 準備 ($preset) ===" -ForegroundColor Cyan
-  # Windows PowerShell turns stderr lines into errors under 'Stop', so read them with 'Continue'
-  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-  $out = & $cmake --preset $preset 2>&1
-  $code = $LASTEXITCODE; $ErrorActionPreference = $eap
-  if ($code -ne 0) {
+  $total = [Diagnostics.Stopwatch]::StartNew()
+  $r = Invoke-WithProgress "準備 ($preset)" $cmake "--preset $preset"
+  if ($r.Code -ne 0) {
     # show it and keep it in the log too (before, a failed "準備" left the old log there)
-    $out | ForEach-Object { Write-Host $_ -ForegroundColor Red }
-    $out | ForEach-Object { "$_" } | Set-Content -LiteralPath $log -Encoding UTF8
+    $r.Lines | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+    $r.Lines | Set-Content -LiteralPath $log -Encoding UTF8
     throw "失敗しました: 準備 ($preset)"
   }
-  Step "ビルド ($buildPreset)" { & $cmake --build --preset $buildPreset -- /m /v:minimal /nologo "/flp:LogFile=$log;Verbosity=minimal;Encoding=UTF-8" }
+  # /nr:false: no helper MSBuild left running afterwards (it would hold this window's output open)
+  $r = Invoke-WithProgress "ビルド ($buildPreset)" $cmake `
+    "--build --preset $buildPreset -- /m /nr:false /v:minimal /nologo `"/flp:LogFile=$log;Verbosity=minimal;Encoding=UTF-8`"" -ShowOutput
+  if ($r.Code -ne 0) { throw "失敗しました: ビルド ($buildPreset)" }
+  Write-Host ("ビルドの合計時間: {0}" -f (Format-Elapsed $total.Elapsed)) -ForegroundColor Green
+}
+
+# The last stage, so R sees the editor is on its way (it takes a moment to show its window).
+function Start-Editor([string[]]$editorArgs) {
+  Write-Host ''
+  Write-Host '=== 起動 ===' -ForegroundColor Cyan
+  if ($editorArgs) { Start-Process -FilePath $exe -ArgumentList $editorArgs -WorkingDirectory $root }
+  else { Start-Process -FilePath $exe -WorkingDirectory $root }
+  Write-Host '  エディターを開きました（窓が出るまで少しかかります）' -ForegroundColor Green
 }
 
 $exe = Join-Path $root 'build\default\bin\Release\DevibeSandbox.exe'   # R's editor
@@ -180,7 +269,10 @@ switch ($Task) {
     Start-Process -FilePath (Join-Path $root 'run.bat') -WorkingDirectory $root
   }
   'run' {
+    $all = [Diagnostics.Stopwatch]::StartNew()
+    $built = $false
     if (Test-NeedsBuild) {
+      $built = $true
       if (Get-RunningEditor) {
         # The open editor holds its exe, so it cannot be built now.
         Write-Host 'エディターがもう開いていて、そのエディターは最新ではありません。' -ForegroundColor Yellow
@@ -196,7 +288,11 @@ switch ($Task) {
       }
     }
     New-Shortcut
-    Start-Process -FilePath $exe -WorkingDirectory $root  # the editor runs on its own; this window closes
+    Start-Editor   # the editor runs on its own; this window closes
+    if ($built) {
+      Write-Host ("合計時間: {0}（この窓は 5 秒で閉じます）" -f (Format-Elapsed $all.Elapsed)) -ForegroundColor Green
+      Start-Sleep -Seconds 5
+    }
   }
   'dev' { Build 'dev' 'dev-release' }
   'console' {
@@ -208,6 +304,7 @@ switch ($Task) {
   }
   'relaunch' {
     $Host.UI.RawUI.WindowTitle = 'Devibe Engine を最新にしています'
+    $all = [Diagnostics.Stopwatch]::StartNew()
     Write-Host 'Devibe Engine を最新のコードにしてから開き直します。' -ForegroundColor Cyan
     if ($WaitPid -gt 0) {
       Write-Host 'エディターが閉じるのを待っています…'
@@ -218,8 +315,9 @@ switch ($Task) {
     New-Shortcut
     $argsList = @()
     if ($Project) { $argsList = @('--project', "`"$Project`"") }
-    if ($argsList.Count -gt 0) { Start-Process -FilePath $exe -ArgumentList $argsList -WorkingDirectory $root }
-    else { Start-Process -FilePath $exe -WorkingDirectory $root }
+    Start-Editor $argsList
+    Write-Host ("合計時間: {0}" -f (Format-Elapsed $all.Elapsed)) -ForegroundColor Green
+    if (-not $failed) { Start-Sleep -Seconds 5 }
     if ($failed) {
       Write-Host ''
       Write-Host 'ビルドに失敗したので、前の版で開きました。エラーはエディターの F2 →「ビルドエラー」で見られます。' -ForegroundColor Yellow
