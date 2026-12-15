@@ -19,6 +19,7 @@
 // the root fills the whole screen. ScrollContainer keeps its default height and scrolls its content.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -111,7 +112,9 @@ struct DrawCommand {
   std::size_t firstIndex = 0, indexCount = 0;
   render::Rect clip;
   enum class Source : std::uint8_t { Solid, Font, Image } source = Source::Solid;
-  std::string image;  // Image: the source path
+  std::string image;     // Image: the source path
+  std::string material;  // a material file from the material editor that draws this (not for text); empty: none
+  glm::mat3 toCanvas{1.0f};  // with a material: window pixels -> canvas units (so its patterns stay put when the view zooms)
 };
 
 struct DrawList {
@@ -179,9 +182,13 @@ class CanvasRenderer {
   void draw(const std::vector<CanvasLayer*>& layers, const ComponentCatalog& catalog, FontAtlas& font);
   // Sends an already built list (e.g. from nodes::CanvasPainter) to the GPU, on top of the 3D picture.
   void submit(const DrawList& list, FontAtlas& font);
+  // Commands with a material file are drawn with the material this gives for the path (the
+  // material module sets it; an invalid handle or no resolver: drawn the usual way).
+  void setMaterialResolver(std::function<render::MaterialHandle(const std::string&)> resolver) { materialResolver_ = std::move(resolver); }
 
  private:
   render::Renderer& renderer_;
+  std::function<render::MaterialHandle(const std::string&)> materialResolver_;
   std::string imageRoot_;
   render::TextureHandle fontTexture_;
   std::map<std::string, render::TextureHandle> images_;

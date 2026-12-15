@@ -12,6 +12,11 @@ namespace {
 
 std::uint64_t g_nextSerial = 1;
 
+MaterialResolver& materialResolver() {
+  static MaterialResolver r;
+  return r;
+}
+
 render::TextureHandle upload(render::Renderer& r, const Image& img, bool repeat, bool pixelated) {
   render::TextureDesc d;
   d.width = img.width;
@@ -143,6 +148,7 @@ void applyObjectData(ecs::Registry& registry, ecs::Entity e, const ObjectData& d
   so.yawDeg = data.yawDeg;
   so.scale = glm::max(data.scale, glm::vec3{0.05f});
   so.color = data.color;
+  so.material = data.material;
   if (auto* v = registry.tryGet<PostVolume>(e)) *v = data.volume;
   if (auto* l = registry.tryGet<Light>(e)) {
     *l = data.light;
@@ -158,6 +164,7 @@ ObjectData objectDataOf(ecs::Registry& registry, ecs::Entity e) {
   d.yawDeg = so.yawDeg;
   d.scale = so.scale;
   d.color = so.color;
+  d.material = so.material;
   if (const auto* v = registry.tryGet<PostVolume>(e)) d.volume = *v;
   if (const auto* l = registry.tryGet<Light>(e)) d.light = *l;
   return d;
@@ -288,9 +295,12 @@ void renderShapesSystem(ecs::Registry& registry, render::Renderer& renderer, con
     item.tint = e == highlighted ? highlightTint(o.color, time) : o.color;
     item.lit = true;
     item.material = prefabInfo(o.kind).material;
+    if (!o.material.empty() && materialResolver()) item.graph = materialResolver()(o.material);
     renderer.submit(item);
   });
 }
+
+void setMaterialResolver(MaterialResolver resolver) { materialResolver() = std::move(resolver); }
 
 void renderVolumes(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
                    ecs::Entity highlighted, float time) {

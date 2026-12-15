@@ -11,9 +11,10 @@
 #include <glm/glm.hpp>
 
 #include "devibe/nodes/node.h"
+#include "devibe/render/renderer.h"
 
-namespace devibe::render {
-class Renderer;
+namespace devibe::canvas {
+class CanvasRenderer;
 }
 
 namespace sandbox_modules {
@@ -171,6 +172,39 @@ struct ConsoleResult {
 };
 ConsoleResult sequencerConsole(devibe::nodes::SceneTree& tree, const std::vector<std::string>& a, bool play, const ViewPose& view);
 
+// ---- materials (material module): node graphs that decide how things look (docs/materials.md)
+// The shapes the material editor shows a material on.
+struct PreviewMeshes {
+  devibe::render::MeshHandle sphere, cube, plane;
+  devibe::render::TextureHandle floor;  // what the ground under the shape is drawn with
+};
+void materialsInit(devibe::render::Renderer& renderer, const std::string& projectDir, const PreviewMeshes& meshes);
+void materialsShutdown();  // before the renderer goes away
+// 3D shapes and 2D things with a "material" property are drawn by that material from now on.
+void materialsAttach(devibe::canvas::CanvasRenderer& canvas);
+// Now and then: material files that changed on disk are loaded again.
+void materialsUpdate(float dt);
+// The material of a file inside the project (an invalid handle: none, or it is broken).
+devibe::render::MaterialHandle materialHandle(const std::string& path);
+// Ready-made materials: "Metal", "Water" ...
+struct MaterialTemplate {
+  std::string id, labelJa;
+};
+std::vector<MaterialTemplate> materialTemplates();
+// Writes a new material file made from a template into the project's materials folder. Returns
+// its path inside the project ("materials/Gold.material.json"); empty and *error when it fails.
+std::string materialCreateFile(const std::string& templateId, const std::string& name, std::string* error = nullptr);
+// Checks that the graphics card computes materials like the CPU does. Empty text: they match.
+std::string materialSelfCheck();
+// The console's "material ..." commands (and "expect material ...").
+ConsoleResult materialConsole(devibe::nodes::SceneTree& tree, const std::vector<std::string>& a);
+bool hasMaterials();  // false: the module is off
+
+// True while a module's own editor (the material graph ...) has the keyboard: the scene's
+// shortcuts (Delete, Ctrl+Z, Ctrl+D ...) are then for that editor, not for the scene.
+bool keyboardTaken();
+void takeKeyboard();  // called every frame by a panel while it is in front and has the mouse or the focus
+
 // ---- editor screens of the modules (each in sandbox/<module>_editor.cpp, empty when the module is off)
 // What such a screen may ask of the editor.
 struct EditorHost {
@@ -194,5 +228,12 @@ void collisionSettingsWindow(bool* open, bool ja, const std::string& projectDir)
 inline constexpr const char* kSequencerWindowId = "###sequencer";
 void sequencerPanel(EditorHost& host, bool* open);
 bool hasSequencer();  // false: the module is off (no tab, no menu entry)
+// The material editor (a window with the node graph). materialEditorOpen: shows a file in it
+// (inside the project); an empty path: a new material that has no file yet.
+inline constexpr const char* kMaterialWindowId = "###material";
+void materialEditor(EditorHost& host, bool* open);
+void materialEditorOpen(const std::string& path);
+// True once after something asked for the material editor to be shown (the editor then opens and focuses it).
+bool materialEditorWanted();
 
 }  // namespace sandbox_modules

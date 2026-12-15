@@ -603,8 +603,9 @@ void sequencerPanel(EditorHost& host, bool* open) {
   const ImGuiIO& io = ImGui::GetIO();
 
   ImGui::SetNextWindowSize(ImVec2{900.0f, 260.0f}, ImGuiCond_FirstUseEver);
+  // (it does not come to the front by itself when the editor starts: the tabs before it stay as they were)
   if (!ImGui::Begin(T(ja, "シーケンサー###sequencer", "Sequencer###sequencer"), open,
-                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoFocusOnAppearing)) {
     ImGui::End();  // another tab is in front
     return;
   }

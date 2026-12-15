@@ -27,7 +27,7 @@ namespace devibe::project {
 
 inline constexpr const char* kProjectFile = "project.devibe.json";
 
-enum class AssetKind : std::uint8_t { Scene, Ui, Image, Model, Audio, Script, Font, Data, Other };
+enum class AssetKind : std::uint8_t { Scene, Ui, Image, Model, Audio, Script, Font, Data, Other, Material };
 
 struct FolderInfo {
   const char* folder;  // "scenes"

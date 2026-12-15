@@ -1,5 +1,7 @@
 #include "modules.h"
 
+#include <imgui.h>
+
 #include "module_editors.h"
 
 #if DEVIBE_MODULE_2D
@@ -36,10 +38,21 @@
 #include "devibe/nodes/transform.h"
 #include "devibe/sequencer/sequencer.h"
 #endif
+#if DEVIBE_MODULE_MATERIAL
+#include <filesystem>
+#include <memory>
+
+#include "devibe/canvas/canvas.h"
+#include "devibe/material/material.h"
+#include "devibe/scene/scene_world.h"
+#endif
 
 namespace sandbox_modules {
 
 void registerAll() {
+#if DEVIBE_MODULE_MATERIAL
+  devibe::material::registerModule();
+#endif
 #if DEVIBE_MODULE_COLLISION
   devibe::collision::registerModule();
 #endif
@@ -86,8 +99,23 @@ std::vector<std::string> enabledNames() {
 #if DEVIBE_MODULE_SEQUENCER
   out.emplace_back("sequencer");
 #endif
+#if DEVIBE_MODULE_MATERIAL
+  out.emplace_back("material");
+#endif
   return out;
 }
+
+namespace {
+int& keyboardFrame() {
+  static int frame = -100;
+  return frame;
+}
+}  // namespace
+
+// A panel asks for the keyboard while it draws; the scene's shortcuts are read in the update of
+// the next frame, so the wish holds for that frame too.
+void takeKeyboard() { keyboardFrame() = ImGui::GetFrameCount(); }
+bool keyboardTaken() { return ImGui::GetFrameCount() - keyboardFrame() <= 1; }
 
 glm::mat3 camera2D([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] glm::vec2 viewport) {
 #if DEVIBE_MODULE_2D
@@ -872,10 +900,145 @@ void sequencerPanel([[maybe_unused]] EditorHost& host, bool* open) {
 #endif
 }
 
+// ---------------------------------------------------------------- materials
+
+#if DEVIBE_MODULE_MATERIAL
+namespace {
+std::unique_ptr<devibe::material::Library>& materialLibrary() {
+  static std::unique_ptr<devibe::material::Library> lib;
+  return lib;
+}
+}  // namespace
+
+detail::MaterialContext& detail::materialContext() {
+  static MaterialContext c;
+  return c;
+}
+#endif
+
+void materialsInit([[maybe_unused]] devibe::render::Renderer& renderer, [[maybe_unused]] const std::string& projectDir,
+                   [[maybe_unused]] const PreviewMeshes& meshes) {
+#if DEVIBE_MODULE_MATERIAL
+  auto& lib = materialLibrary();
+  lib = std::make_unique<devibe::material::Library>(renderer);
+  lib->setProjectDir(std::filesystem::path(std::u8string(projectDir.begin(), projectDir.end())));
+  detail::MaterialContext& c = detail::materialContext();
+  c.renderer = &renderer;
+  c.library = lib.get();
+  c.meshes = meshes;
+  devibe::scene::setMaterialResolver([](const std::string& path) { return materialHandle(path); });
+#endif
+}
+
+void materialsShutdown() {
+#if DEVIBE_MODULE_MATERIAL
+  devibe::scene::setMaterialResolver(nullptr);
+  detail::materialContext() = detail::MaterialContext{};
+  materialLibrary().reset();
+#endif
+}
+
+void materialsAttach([[maybe_unused]] devibe::canvas::CanvasRenderer& canvas) {
+#if DEVIBE_MODULE_MATERIAL
+  canvas.setMaterialResolver([](const std::string& path) { return materialHandle(path); });
+#endif
+}
+
+void materialsUpdate([[maybe_unused]] float dt) {
+#if DEVIBE_MODULE_MATERIAL
+  auto& lib = materialLibrary();
+  if (!lib) return;
+  detail::materialContext().time += dt;
+  static float age = 0.0f;
+  age += dt;
+  if (age < 1.0f) return;
+  age = 0.0f;
+  lib->refresh();  // files written by other programs (or by hand) show without restarting
+#endif
+}
+
+devibe::render::MaterialHandle materialHandle([[maybe_unused]] const std::string& path) {
+#if DEVIBE_MODULE_MATERIAL
+  if (auto& lib = materialLibrary()) return lib->handle(path);
+#endif
+  return {};
+}
+
+std::vector<MaterialTemplate> materialTemplates() {
+  std::vector<MaterialTemplate> out;
+#if DEVIBE_MODULE_MATERIAL
+  namespace mt = devibe::material;
+  for (int i = 0; i < static_cast<int>(mt::Template::Count); ++i)
+    out.push_back({mt::templateName(static_cast<mt::Template>(i)), mt::templateLabelJa(static_cast<mt::Template>(i))});
+#endif
+  return out;
+}
+
+std::string materialCreateFile([[maybe_unused]] const std::string& templateId, [[maybe_unused]] const std::string& name, std::string* error) {
+#if DEVIBE_MODULE_MATERIAL
+  return detail::materialCreateFile(templateId, name, error);
+#else
+  if (error) *error = "material モジュールが入っていません";
+  return {};
+#endif
+}
+
+std::string materialSelfCheck() {
+#if DEVIBE_MODULE_MATERIAL
+  return detail::materialSelfCheck();
+#else
+  return "material モジュールが入っていません";
+#endif
+}
+
+ConsoleResult materialConsole([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const std::vector<std::string>& a) {
+#if DEVIBE_MODULE_MATERIAL
+  return detail::materialConsole(tree, a);
+#else
+  ConsoleResult r;
+  r.ok = false;
+  r.lines.emplace_back("material モジュールが入っていません");
+  return r;
+#endif
+}
+
+bool hasMaterials() {
+#if DEVIBE_MODULE_MATERIAL
+  return true;
+#else
+  return false;
+#endif
+}
+
+void materialEditor([[maybe_unused]] EditorHost& host, bool* open) {
+#if DEVIBE_MODULE_MATERIAL
+  detail::materialEditorWindow(host, open);
+#else
+  if (open) *open = false;
+#endif
+}
+
+void materialEditorOpen([[maybe_unused]] const std::string& path) {
+#if DEVIBE_MODULE_MATERIAL
+  detail::materialEditorShow(path);
+#endif
+}
+
+bool materialEditorWanted() {
+#if DEVIBE_MODULE_MATERIAL
+  return detail::materialEditorTakeWanted();
+#else
+  return false;
+#endif
+}
+
 // ---------------------------------------------------------------- editor screens of the modules
 
 bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] EditorHost& host) {
   bool done = false;
+#if DEVIBE_MODULE_MATERIAL
+  done |= detail::materialInspector(node, host);
+#endif
 #if DEVIBE_MODULE_SEQUENCER
   done |= detail::sequencerInspector(node, host);
 #endif

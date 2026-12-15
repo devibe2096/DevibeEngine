@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include <glm/gtc/type_ptr.hpp>
@@ -11,6 +12,7 @@
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
 #include "gl_functions.h"
+#include "material_gl.h"
 #include "particles_gl.h"
 
 namespace devibe::render {
@@ -169,7 +171,8 @@ void main() {
 }
 )";
 
-GLuint compileShader(GLenum type, const char* source) {
+// errorOut: where the compiler's message goes (a material made by the user); without it, to the log.
+GLuint compileShader(GLenum type, const char* source, std::string* errorOut = nullptr) {
   const GLuint shader = CreateShader(type);
   ShaderSource(shader, 1, &source, nullptr);
   CompileShader(shader);
@@ -178,12 +181,50 @@ GLuint compileShader(GLenum type, const char* source) {
   if (!ok) {
     char log[2048] = {};
     GetShaderInfoLog(shader, sizeof(log), nullptr, log);
-    std::fprintf(stderr, "[Render] shader compile error:\n%s\n", log);
+    if (errorOut) *errorOut = log;
+    else std::fprintf(stderr, "[Render] shader compile error:\n%s\n", log);
     DeleteShader(shader);
     return 0;
   }
   return shader;
 }
+
+// The uniforms every shader that draws scene items has (the built-in one and each material's).
+struct SceneUniforms {
+  GLint viewProjection = -1, model = -1, uvScale = -1, tint = -1, fogColor = -1, sun = -1, sunDir = -1, sky = -1, ground = -1,
+        lightCount = -1, lightPos = -1, lightColor = -1, lightDir = -1, lightParams = -1;
+  void find(GLuint program) {
+    viewProjection = GetUniformLocation(program, "uViewProjection");
+    model = GetUniformLocation(program, "uModel");
+    uvScale = GetUniformLocation(program, "uUVScale");
+    tint = GetUniformLocation(program, "uTint");
+    fogColor = GetUniformLocation(program, "uFogColor");
+    sun = GetUniformLocation(program, "uSun");
+    sunDir = GetUniformLocation(program, "uSunDir");
+    sky = GetUniformLocation(program, "uSky");
+    ground = GetUniformLocation(program, "uGround");
+    lightCount = GetUniformLocation(program, "uLightCount");
+    lightPos = GetUniformLocation(program, "uLightPos");
+    lightColor = GetUniformLocation(program, "uLightColor");
+    lightDir = GetUniformLocation(program, "uLightDir");
+    lightParams = GetUniformLocation(program, "uLightParams");
+  }
+};
+
+// A material from the material editor, as shaders (see material_gl.h).
+struct GLMaterial {
+  bool used = false;
+  MaterialProgram source;
+  GLuint program = 0;        // for things in the 3D scene
+  SceneUniforms u;
+  GLint uEye = -1, uTime = -1, uOpacityClip = -1, uParams = -1, uShowUnlit = -1;
+  GLuint canvasProgram = 0;  // for 2D things; made the first time one is drawn
+  bool canvasTried = false;
+  GLint cScreen = -1, cToCanvas = -1, cTime = -1, cOpacityClip = -1, cParams = -1;
+  std::vector<glm::vec4> params;  // the parameters' values now
+  std::vector<GLuint> textures;   // one per texture slot
+  std::uint64_t uniformsFor = 0;  // the drawing pass the per-frame uniforms were last set for
+};
 
 // ---- post process: full-screen passes ----
 constexpr const char* kFullscreenVertexSource = R"(#version 330 core
@@ -294,6 +335,8 @@ class OpenGLRenderer final : public Renderer {
     if (overlayVao_) DeleteVertexArrays(1, &overlayVao_);
     if (whiteTexture_) DeleteTextures(1, &whiteTexture_);
     particles_.shutdown();
+    for (GLMaterial& m : materials_) releaseMaterial(m);
+    for (Preview& p : previews_) releasePreview(p);
     releaseTargets();
     for (GLuint p : {downsampleProgram_, blurProgram_, compositeProgram_})
       if (p) DeleteProgram(p);
@@ -327,23 +370,10 @@ class OpenGLRenderer final : public Renderer {
       std::fprintf(stderr, "[Render] shader link error:\n%s\n", log);
       return false;
     }
-    uViewProjection_ = GetUniformLocation(program_, "uViewProjection");
-    uModel_ = GetUniformLocation(program_, "uModel");
-    uUVScale_ = GetUniformLocation(program_, "uUVScale");
-    uTint_ = GetUniformLocation(program_, "uTint");
+    base_.find(program_);
     uAlphaCutoff_ = GetUniformLocation(program_, "uAlphaCutoff");
-    uFogColor_ = GetUniformLocation(program_, "uFogColor");
     uLit_ = GetUniformLocation(program_, "uLit");
     uMaterial_ = GetUniformLocation(program_, "uMaterial");
-    uSun_ = GetUniformLocation(program_, "uSun");
-    uSunDir_ = GetUniformLocation(program_, "uSunDir");
-    uSky_ = GetUniformLocation(program_, "uSky");
-    uGround_ = GetUniformLocation(program_, "uGround");
-    uLightCount_ = GetUniformLocation(program_, "uLightCount");
-    uLightPos_ = GetUniformLocation(program_, "uLightPos");
-    uLightColor_ = GetUniformLocation(program_, "uLightColor");
-    uLightDir_ = GetUniformLocation(program_, "uLightDir");
-    uLightParams_ = GetUniformLocation(program_, "uLightParams");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
 
@@ -436,10 +466,13 @@ class OpenGLRenderer final : public Renderer {
     ++drawCalls_;
   }
 
-  GLuint linkProgram(const char* vsSource, const char* fsSource) {
-    const GLuint vs = compileShader(kVertexShader, vsSource);
-    const GLuint fs = compileShader(kFragmentShader, fsSource);
-    if (!vs || !fs) return 0;
+  GLuint linkProgram(const char* vsSource, const char* fsSource, std::string* errorOut = nullptr) {
+    const GLuint vs = compileShader(kVertexShader, vsSource, errorOut);
+    const GLuint fs = vs ? compileShader(kFragmentShader, fsSource, errorOut) : 0;
+    if (!vs || !fs) {
+      if (vs) DeleteShader(vs);
+      return 0;
+    }
     const GLuint program = CreateProgram();
     AttachShader(program, vs);
     AttachShader(program, fs);
@@ -451,11 +484,247 @@ class OpenGLRenderer final : public Renderer {
     if (!ok) {
       char log[2048] = {};
       GetProgramInfoLog(program, sizeof(log), nullptr, log);
-      std::fprintf(stderr, "[Render] shader link error:\n%s\n", log);
+      if (errorOut) *errorOut = log;
+      else std::fprintf(stderr, "[Render] shader link error:\n%s\n", log);
       DeleteProgram(program);
       return 0;
     }
     return program;
+  }
+
+  // ---- materials made in the material editor (material_gl.h makes the shader text)
+  GLMaterial* materialOf(MaterialHandle h) {
+    if (!h.valid() || h.id > materials_.size() || !materials_[h.id - 1].used) return nullptr;
+    return &materials_[h.id - 1];
+  }
+
+  static void releaseMaterial(GLMaterial& m) {
+    if (m.program) DeleteProgram(m.program);
+    if (m.canvasProgram) DeleteProgram(m.canvasProgram);
+    m = GLMaterial{};
+  }
+
+  bool buildMaterial(GLMaterial& m, const MaterialProgram& program, std::span<const TextureHandle> textures, std::string* error) {
+    auto fail = [&](const std::string& why) {
+      if (error) *error = why;
+      return false;
+    };
+    if (const std::string problem = checkMaterial(program); !problem.empty()) return fail(problem);
+    if (program.textures.size() > static_cast<std::size_t>(kMaxMaterialTextures))
+      return fail("too many textures in one material (at most " + std::to_string(kMaxMaterialTextures) + ")");
+    if (program.params.size() > static_cast<std::size_t>(kMaxMaterialParams))
+      return fail("too many parameters in one material (at most " + std::to_string(kMaxMaterialParams) + ")");
+    std::string log;
+    const GLuint made = linkProgram(kVertexSource, materialSceneFragment(program).c_str(), &log);
+    if (!made) return fail(log.empty() ? std::string("the shader could not be made") : log);
+    m.used = true;
+    m.source = program;
+    m.program = made;
+    m.u.find(made);
+    m.uEye = GetUniformLocation(made, "uEye");
+    m.uTime = GetUniformLocation(made, "uTime");
+    m.uOpacityClip = GetUniformLocation(made, "uOpacityClip");
+    m.uParams = GetUniformLocation(made, "uParams");
+    m.uShowUnlit = GetUniformLocation(made, "uShowUnlit");
+    m.params.clear();
+    for (const MatParam& p : program.params) m.params.push_back(p.value);
+    m.textures.clear();
+    UseProgram(made);
+    for (std::size_t i = 0; i < program.textures.size(); ++i) {
+      const TextureHandle t = i < textures.size() ? textures[i] : TextureHandle{};
+      m.textures.push_back(t.valid() && t.id <= textures_.size() ? textures_[t.id - 1] : whiteTexture_);
+      Uniform1i(GetUniformLocation(made, ("uTex" + std::to_string(i)).c_str()), static_cast<GLint>(i));
+    }
+    Uniform1i(GetUniformLocation(made, "uItemTex"), kMaxMaterialTextures);  // the drawn thing's own picture
+    currentProgram_ = made;
+    return true;
+  }
+
+  MaterialHandle createMaterial(const MaterialProgram& program, std::span<const TextureHandle> textures, std::string* error) override {
+    GLMaterial m;
+    if (!buildMaterial(m, program, textures, error)) return {};
+    for (std::size_t i = 0; i < materials_.size(); ++i) {
+      if (materials_[i].used) continue;
+      materials_[i] = std::move(m);
+      return MaterialHandle{static_cast<std::uint32_t>(i + 1)};
+    }
+    materials_.push_back(std::move(m));
+    return MaterialHandle{static_cast<std::uint32_t>(materials_.size())};
+  }
+
+  bool updateMaterial(MaterialHandle material, const MaterialProgram& program, std::span<const TextureHandle> textures, std::string* error) override {
+    GLMaterial* old = materialOf(material);
+    if (!old) {
+      if (error) *error = "no such material";
+      return false;
+    }
+    GLMaterial m;
+    if (!buildMaterial(m, program, textures, error)) return false;
+    // parameters keep the values they were given, where name and kind are still the same
+    for (std::size_t i = 0; i < program.params.size(); ++i)
+      for (std::size_t k = 0; k < old->source.params.size() && k < old->params.size(); ++k)
+        if (old->source.params[k].name == program.params[i].name && old->source.params[k].type == program.params[i].type &&
+            old->source.params[k].value == program.params[i].value)
+          m.params[i] = old->params[k];
+    releaseMaterial(*old);
+    *old = std::move(m);
+    return true;
+  }
+
+  void destroyMaterial(MaterialHandle material) override {
+    if (GLMaterial* m = materialOf(material)) releaseMaterial(*m);
+  }
+
+  void setMaterialParam(MaterialHandle material, int index, glm::vec4 value) override {
+    GLMaterial* m = materialOf(material);
+    if (m && index >= 0 && index < static_cast<int>(m->params.size())) m->params[static_cast<std::size_t>(index)] = value;
+  }
+
+  void setTime(float seconds) override { time_ = seconds; }
+
+  // The 2D version of a material's shader, made the first time it is drawn on the canvas.
+  bool canvasProgramOf(GLMaterial& m) {
+    if (m.canvasTried) return m.canvasProgram != 0;
+    m.canvasTried = true;
+    std::string log;
+    m.canvasProgram = linkProgram(kOverlayVertexSource, materialCanvasFragment(m.source).c_str(), &log);
+    if (!m.canvasProgram) {
+      std::fprintf(stderr, "[Render] a material could not be made for 2D:\n%s\n", log.c_str());
+      return false;
+    }
+    m.cScreen = GetUniformLocation(m.canvasProgram, "uScreen");
+    m.cToCanvas = GetUniformLocation(m.canvasProgram, "uToCanvas");
+    m.cTime = GetUniformLocation(m.canvasProgram, "uTime");
+    m.cOpacityClip = GetUniformLocation(m.canvasProgram, "uOpacityClip");
+    m.cParams = GetUniformLocation(m.canvasProgram, "uParams");
+    UseProgram(m.canvasProgram);
+    for (std::size_t i = 0; i < m.textures.size(); ++i)
+      Uniform1i(GetUniformLocation(m.canvasProgram, ("uTex" + std::to_string(i)).c_str()), static_cast<GLint>(i));
+    Uniform1i(GetUniformLocation(m.canvasProgram, "uItemTex"), kMaxMaterialTextures);
+    return true;
+  }
+
+  // The material's pictures on texture units 0.., the drawn thing's own picture on the unit after them.
+  void bindMaterialTextures(const GLMaterial& m, TextureHandle own) {
+    ActiveTexture(kTexture0 + static_cast<GLenum>(kMaxMaterialTextures));
+    BindTexture(kTexture2D, own.valid() && own.id <= textures_.size() ? textures_[own.id - 1] : whiteTexture_);
+    for (std::size_t i = m.textures.size(); i-- > 0;) {
+      ActiveTexture(kTexture0 + static_cast<GLenum>(i));
+      BindTexture(kTexture2D, m.textures[i]);
+    }
+    ActiveTexture(kTexture0);
+  }
+
+  // ---- pictures drawn off screen
+  struct Preview {
+    GLuint fbo = 0, color = 0, depth = 0;
+    int w = 0, h = 0;
+  };
+
+  static void releasePreview(Preview& p) {
+    if (p.fbo) DeleteFramebuffers(1, &p.fbo);
+    if (p.color) DeleteTextures(1, &p.color);
+    if (p.depth) DeleteTextures(1, &p.depth);
+    p = Preview{};
+  }
+
+  Preview* previewOf(PreviewHandle h) {
+    if (!h.valid() || h.id > previews_.size() || !previews_[h.id - 1].fbo) return nullptr;
+    return &previews_[h.id - 1];
+  }
+
+  PreviewHandle createPreview(int width, int height) override {
+    Preview p;
+    p.w = std::clamp(width, 1, 4096);
+    p.h = std::clamp(height, 1, 4096);
+    p.color = makeTexture(p.w, p.h, kRGBA8, kRGBA, kUnsignedByte, kLinear);
+    p.depth = makeTexture(p.w, p.h, kDepthComponent24, kDepthComponent, kUnsignedInt, kNearest);
+    GenFramebuffers(1, &p.fbo);
+    BindFramebuffer(kFramebuffer, p.fbo);
+    FramebufferTexture2D(kFramebuffer, kColorAttachment0, kTexture2D, p.color, 0);
+    FramebufferTexture2D(kFramebuffer, kDepthAttachment, kTexture2D, p.depth, 0);
+    const bool ok = CheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
+    BindFramebuffer(kFramebuffer, 0);
+    if (!ok) {
+      releasePreview(p);
+      return {};
+    }
+    for (std::size_t i = 0; i < previews_.size(); ++i) {
+      if (previews_[i].fbo) continue;
+      previews_[i] = p;
+      return PreviewHandle{static_cast<std::uint32_t>(i + 1)};
+    }
+    previews_.push_back(p);
+    return PreviewHandle{static_cast<std::uint32_t>(previews_.size())};
+  }
+
+  void destroyPreview(PreviewHandle preview) override {
+    if (Preview* p = previewOf(preview)) releasePreview(*p);
+  }
+
+  std::uint64_t previewTextureId(PreviewHandle preview) const override {
+    if (!preview.valid() || preview.id > previews_.size()) return 0;
+    return previews_[preview.id - 1].color;
+  }
+
+  void drawPreview(PreviewHandle preview, const PreviewScene& scene) override {
+    Preview* p = previewOf(preview);
+    if (!p) return;
+    // the frame's own state waits while the picture is drawn with the preview's camera and lights
+    const glm::mat4 keptViewProjection = viewProjection_;
+    const SceneLights keptLights = lights_;
+    const PostProcessSettings keptPost = post_;
+    const glm::vec3 keptEye = eye_;
+    const glm::vec4 keptClear = clearColor_;
+    viewProjection_ = scene.viewProjection;
+    lights_ = scene.lights;
+    post_ = PostProcessSettings{};
+    eye_ = scene.eye;
+    clearColor_ = scene.clearColor;
+    showUnlit_ = scene.unlit;
+
+    BindFramebuffer(kFramebuffer, p->fbo);
+    Viewport(0, 0, p->w, p->h);
+    ClearColor(scene.clearColor.r, scene.clearColor.g, scene.clearColor.b, scene.clearColor.a);
+    DepthMask(kTrue);
+    Disable(kScissorTest);
+    Clear(kColorBufferBit | kDepthBufferBit);
+    const std::uint32_t calls = drawCalls_;
+    drawItems(scene.items);
+    drawCalls_ = calls;  // (not part of the frame's count)
+    Disable(kBlend);
+    DepthMask(kTrue);
+    BindVertexArray(0);
+    BindFramebuffer(kFramebuffer, 0);
+    Viewport(0, 0, frameWidth_, frameHeight_);
+
+    viewProjection_ = keptViewProjection;
+    lights_ = keptLights;
+    post_ = keptPost;
+    eye_ = keptEye;
+    clearColor_ = keptClear;
+    showUnlit_ = false;
+    ++uniformPass_;  // what the frame draws next gets the frame's own camera and lights again
+  }
+
+  std::vector<std::uint8_t> readPreview(PreviewHandle preview) override {
+    Preview* p = previewOf(preview);
+    if (!p) return {};
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(p->w) * static_cast<std::size_t>(p->h) * 4);
+    BindFramebuffer(kFramebuffer, p->fbo);
+    PixelStorei(kPackAlignment, 1);
+    ReadPixels(0, 0, p->w, p->h, kRGBA, kUnsignedByte, pixels.data());
+    BindFramebuffer(kFramebuffer, 0);
+    const std::size_t row = static_cast<std::size_t>(p->w) * 4;
+    std::vector<std::uint8_t> tmp(row);
+    for (int y = 0; y < p->h / 2; ++y) {  // OpenGL gives rows bottom-to-top
+      std::uint8_t* a = pixels.data() + row * static_cast<std::size_t>(y);
+      std::uint8_t* b = pixels.data() + row * static_cast<std::size_t>(p->h - 1 - y);
+      std::memcpy(tmp.data(), a, row);
+      std::memcpy(a, b, row);
+      std::memcpy(b, tmp.data(), row);
+    }
+    return pixels;
   }
 
   void updateTexture(TextureHandle texture, int x, int y, int w, int h, const std::uint8_t* rgba) override {
@@ -474,6 +743,8 @@ class OpenGLRenderer final : public Renderer {
     c.texture = batch.texture;
     c.clip = batch.clip;
     c.alphaOnly = batch.alphaOnlyTexture;
+    c.material = batch.material;
+    c.materialSpace = batch.materialSpace;
     const auto base = static_cast<std::uint32_t>(overlayVertices_.size());
     overlayVertices_.insert(overlayVertices_.end(), batch.vertices.begin(), batch.vertices.end());
     for (std::uint32_t i : batch.indices) overlayIndices_.push_back(base + i);
@@ -556,17 +827,20 @@ class OpenGLRenderer final : public Renderer {
 
   void setLights(const SceneLights& lights) override { lights_ = lights; }
 
-  void uploadLights() {
+  // The camera, the haze color and the lights, for the program that is in use (the built-in one or a material's).
+  void uploadSceneUniforms(const SceneUniforms& u) {
+    UniformMatrix4fv(u.viewProjection, 1, kFalse, glm::value_ptr(viewProjection_));
+    Uniform3f(u.fogColor, clearColor_.r, clearColor_.g, clearColor_.b);
     // the post process light settings tint and scale the scene's lights
     const glm::vec3 sunMul = post_.sunColor * post_.sunIntensity;
     const glm::vec3 ambMul = post_.ambientColor * post_.ambientIntensity;
     const glm::vec3 sun = lights_.sunColor * sunMul;
     const glm::vec3 sky = lights_.skyColor * ambMul, ground = lights_.groundColor * ambMul;
     const glm::vec3 dir = glm::length(lights_.sunDirection) > 1e-4f ? glm::normalize(lights_.sunDirection) : glm::vec3{0, 1, 0};
-    Uniform3fv(uSun_, 1, glm::value_ptr(sun));
-    Uniform3fv(uSunDir_, 1, glm::value_ptr(dir));
-    Uniform3fv(uSky_, 1, glm::value_ptr(sky));
-    Uniform3fv(uGround_, 1, glm::value_ptr(ground));
+    Uniform3fv(u.sun, 1, glm::value_ptr(sun));
+    Uniform3fv(u.sunDir, 1, glm::value_ptr(dir));
+    Uniform3fv(u.sky, 1, glm::value_ptr(sky));
+    Uniform3fv(u.ground, 1, glm::value_ptr(ground));
     const std::size_t n = std::min(lights_.locals.size(), kMaxLocalLights);
     std::array<glm::vec3, kMaxLocalLights> pos{}, col{}, ldir{};
     std::array<glm::vec4, kMaxLocalLights> prm{};
@@ -577,13 +851,55 @@ class OpenGLRenderer final : public Renderer {
       ldir[i] = glm::length(l.direction) > 1e-4f ? glm::normalize(l.direction) : glm::vec3{0, -1, 0};
       prm[i] = {std::max(l.range, 0.01f), l.cosInner, l.cosOuter, l.spot ? 1.0f : 0.0f};
     }
-    Uniform1i(uLightCount_, static_cast<GLint>(n));
+    Uniform1i(u.lightCount, static_cast<GLint>(n));
     if (n > 0) {
-      Uniform3fv(uLightPos_, static_cast<GLsizei>(n), glm::value_ptr(pos[0]));
-      Uniform3fv(uLightColor_, static_cast<GLsizei>(n), glm::value_ptr(col[0]));
-      Uniform3fv(uLightDir_, static_cast<GLsizei>(n), glm::value_ptr(ldir[0]));
-      Uniform4fv(uLightParams_, static_cast<GLsizei>(n), glm::value_ptr(prm[0]));
+      Uniform3fv(u.lightPos, static_cast<GLsizei>(n), glm::value_ptr(pos[0]));
+      Uniform3fv(u.lightColor, static_cast<GLsizei>(n), glm::value_ptr(col[0]));
+      Uniform3fv(u.lightDir, static_cast<GLsizei>(n), glm::value_ptr(ldir[0]));
+      Uniform4fv(u.lightParams, static_cast<GLsizei>(n), glm::value_ptr(prm[0]));
     }
+  }
+
+  // An item drawn after the solid ones, mixed over what is behind it.
+  bool seeThrough(const DrawItem& item) {
+    if (const GLMaterial* m = materialOf(item.graph)) return m->source.blend == MatBlend::Translucent || m->source.blend == MatBlend::Additive;
+    return item.blend == BlendMode::Alpha;
+  }
+
+  void useBaseProgram() {
+    if (currentProgram_ == program_) return;
+    UseProgram(program_);
+    currentProgram_ = program_;
+  }
+
+  // Draws scene items into the bound target: the solid ones, then the see-through ones.
+  void drawItems(std::span<const DrawItem> items) {
+    ++uniformPass_;  // every program used below gets this pass's camera and lights once
+    UseProgram(program_);
+    currentProgram_ = program_;
+    uploadSceneUniforms(base_);
+    ActiveTexture(kTexture0);
+    Enable(kDepthTest);
+    DepthFunc(kLequal);
+    Disable(kCullFace);  // paper quads are seen from both sides (mirroring flips them)
+    Enable(kMultisample);
+
+    // Pass 1: opaque / cut-out
+    Disable(kBlend);
+    DepthMask(kTrue);
+    Uniform1f(uAlphaCutoff_, 0.5f);
+    for (const DrawItem& item : items)
+      if (!seeThrough(item)) draw(item);
+
+    // Pass 2: see-through, does not write depth
+    Enable(kBlend);
+    BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+    DepthMask(kFalse);
+    useBaseProgram();
+    Uniform1f(uAlphaCutoff_, 0.0f);
+    for (const DrawItem& item : items)
+      if (seeThrough(item)) draw(item);
+    useBaseProgram();
   }
 
   void setPostProcess(const PostProcessSettings& settings, glm::vec3 eye) override {
@@ -602,30 +918,7 @@ class OpenGLRenderer final : public Renderer {
       DepthMask(kTrue);
       Clear(kColorBufferBit | kDepthBufferBit);
     }
-    UseProgram(program_);
-    uploadLights();
-    UniformMatrix4fv(uViewProjection_, 1, kFalse, glm::value_ptr(viewProjection_));
-    Uniform3f(uFogColor_, clearColor_.r, clearColor_.g, clearColor_.b);
-    ActiveTexture(kTexture0);
-    Enable(kDepthTest);
-    DepthFunc(kLequal);
-    Disable(kCullFace);  // paper quads are seen from both sides (mirroring flips them)
-    Enable(kMultisample);
-
-    // Pass 1: opaque / cut-out
-    Disable(kBlend);
-    DepthMask(kTrue);
-    Uniform1f(uAlphaCutoff_, 0.5f);
-    for (const DrawItem& item : items_)
-      if (item.blend == BlendMode::Cutout) draw(item);
-
-    // Pass 2: see-through, does not write depth
-    Enable(kBlend);
-    BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
-    DepthMask(kFalse);
-    Uniform1f(uAlphaCutoff_, 0.0f);
-    for (const DrawItem& item : items_)
-      if (item.blend == BlendMode::Alpha) draw(item);
+    drawItems(items_);  // pass 1: solid things, pass 2: see-through things
 
     // Pass 3: particles of the 3D scene (behind solid things they are hidden; they hide nothing)
     bool anyParticles = false;
@@ -677,16 +970,34 @@ class OpenGLRenderer final : public Renderer {
         Enable(kScissorTest);
         continue;
       }
-      const GLuint tex = (c.texture.valid() && c.texture.id <= textures_.size()) ? textures_[c.texture.id - 1]
-                                                                                   : whiteTexture_;
-      BindTexture(kTexture2D, tex);
-      Uniform1i(uAlphaOnly_, c.alphaOnly ? 1 : 0);
       const float x0 = std::max(0.0f, c.clip.x), y0 = std::max(0.0f, c.clip.y);
       const float x1 = std::min(static_cast<float>(frameWidth_), c.clip.x + c.clip.w);
       const float y1 = std::min(static_cast<float>(frameHeight_), c.clip.y + c.clip.h);
       if (x1 <= x0 || y1 <= y0) continue;
       Scissor(static_cast<GLint>(x0), static_cast<GLint>(frameHeight_ - y1), static_cast<GLsizei>(x1 - x0),
               static_cast<GLsizei>(y1 - y0));
+      // a 2D thing with a material from the material editor: that material's 2D shader draws it
+      GLMaterial* mat = materialOf(c.material);
+      if (mat && canvasProgramOf(*mat)) {
+        UseProgram(mat->canvasProgram);
+        Uniform2fv(mat->cScreen, 1, glm::value_ptr(glm::vec2(frameWidth_, frameHeight_)));
+        UniformMatrix3fv(mat->cToCanvas, 1, kFalse, glm::value_ptr(c.materialSpace));
+        Uniform1f(mat->cTime, time_);
+        Uniform1f(mat->cOpacityClip, mat->source.opacityClip);
+        if (!mat->params.empty()) Uniform4fv(mat->cParams, static_cast<GLsizei>(mat->params.size()), glm::value_ptr(mat->params[0]));
+        bindMaterialTextures(*mat, c.texture);
+        const bool additive = mat->source.blend == MatBlend::Additive;
+        if (additive) BlendFunc(kSrcAlpha, kOne);
+        DrawElements(kTriangles, static_cast<GLsizei>(c.indexCount), kUnsignedInt, reinterpret_cast<const void*>(c.firstIndex * 4));
+        if (additive) BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+        ++drawCalls_;
+        UseProgram(overlayProgram_);
+        continue;
+      }
+      const GLuint tex = (c.texture.valid() && c.texture.id <= textures_.size()) ? textures_[c.texture.id - 1]
+                                                                                   : whiteTexture_;
+      BindTexture(kTexture2D, tex);
+      Uniform1i(uAlphaOnly_, c.alphaOnly ? 1 : 0);
       DrawElements(kTriangles, static_cast<GLsizei>(c.indexCount), kUnsignedInt,
                    reinterpret_cast<const void*>(c.firstIndex * 4));
       ++drawCalls_;
@@ -857,13 +1168,18 @@ class OpenGLRenderer final : public Renderer {
   void draw(const DrawItem& item) {
     if (!item.mesh.valid() || item.mesh.id > meshes_.size()) return;
     const GLMesh& m = meshes_[item.mesh.id - 1];
+    if (GLMaterial* mat = materialOf(item.graph)) {
+      drawWithMaterial(item, m, *mat);
+      return;
+    }
+    useBaseProgram();
     const GLuint tex = (item.texture.valid() && item.texture.id <= textures_.size())
                            ? textures_[item.texture.id - 1]
                            : 0;
     BindTexture(kTexture2D, tex);
-    UniformMatrix4fv(uModel_, 1, kFalse, glm::value_ptr(item.model));
-    Uniform2fv(uUVScale_, 1, glm::value_ptr(item.uvScale));
-    Uniform4fv(uTint_, 1, glm::value_ptr(item.tint));
+    UniformMatrix4fv(base_.model, 1, kFalse, glm::value_ptr(item.model));
+    Uniform2fv(base_.uvScale, 1, glm::value_ptr(item.uvScale));
+    Uniform4fv(base_.tint, 1, glm::value_ptr(item.tint));
     Uniform1i(uLit_, item.lit ? 1 : 0);
     Uniform1i(uMaterial_, item.lit ? static_cast<int>(item.material) : 0);
     BindVertexArray(m.vao);
@@ -871,11 +1187,43 @@ class OpenGLRenderer final : public Renderer {
     ++drawCalls_;
   }
 
+  // An item that has a material from the material editor: that material's own shader draws it.
+  void drawWithMaterial(const DrawItem& item, const GLMesh& mesh, GLMaterial& mat) {
+    if (currentProgram_ != mat.program) {
+      UseProgram(mat.program);
+      currentProgram_ = mat.program;
+    }
+    if (mat.uniformsFor != uniformPass_) {  // once per pass and material: camera, lights, time, parameters
+      mat.uniformsFor = uniformPass_;
+      uploadSceneUniforms(mat.u);
+      Uniform3fv(mat.uEye, 1, glm::value_ptr(eye_));
+      Uniform1f(mat.uTime, time_);
+      Uniform1f(mat.uOpacityClip, mat.source.opacityClip);
+      Uniform1i(mat.uShowUnlit, showUnlit_ ? 1 : 0);
+      if (!mat.params.empty()) Uniform4fv(mat.uParams, static_cast<GLsizei>(mat.params.size()), glm::value_ptr(mat.params[0]));
+    }
+    bindMaterialTextures(mat, item.texture);
+    UniformMatrix4fv(mat.u.model, 1, kFalse, glm::value_ptr(item.model));
+    Uniform2fv(mat.u.uvScale, 1, glm::value_ptr(item.uvScale));
+    Uniform4fv(mat.u.tint, 1, glm::value_ptr(item.tint));
+    const bool additive = mat.source.blend == MatBlend::Additive;
+    if (additive) BlendFunc(kSrcAlpha, kOne);
+    BindVertexArray(mesh.vao);
+    DrawElements(kTriangles, mesh.indexCount, kUnsignedInt, nullptr);
+    if (additive) BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+    ++drawCalls_;
+  }
+
   bool loaded_ = false;
-  GLuint program_ = 0;
-  GLint uViewProjection_ = -1, uModel_ = -1, uUVScale_ = -1, uTint_ = -1, uAlphaCutoff_ = -1,
-        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1, uSun_ = -1, uSunDir_ = -1, uSky_ = -1, uGround_ = -1,
-        uLightCount_ = -1, uLightPos_ = -1, uLightColor_ = -1, uLightDir_ = -1, uLightParams_ = -1;
+  GLuint program_ = 0;         // the built-in shader for scene items
+  GLuint currentProgram_ = 0;  // the one in use while scene items are drawn
+  SceneUniforms base_;
+  GLint uAlphaCutoff_ = -1, uLit_ = -1, uMaterial_ = -1;
+  std::vector<GLMaterial> materials_;  // MaterialHandle.id - 1
+  std::vector<Preview> previews_;      // PreviewHandle.id - 1
+  std::uint64_t uniformPass_ = 0;      // counts drawItems() runs (see GLMaterial::uniformsFor)
+  float time_ = 0.0f;
+  bool showUnlit_ = false;
   SceneLights lights_;
   PostProcessSettings post_;
   glm::vec3 eye_{0.0f};
@@ -894,6 +1242,8 @@ class OpenGLRenderer final : public Renderer {
     Rect clip;
     bool alphaOnly = false;
     int particles = -1;  // >= 0: not triangles but an entry of particleDraws_ (2D particles)
+    MaterialHandle material;
+    glm::mat3 materialSpace{1.0f};
   };
   GLParticles particles_;
   std::vector<std::pair<ParticleBufferHandle, ParticleDrawParams>> particleDraws_;

@@ -2,6 +2,7 @@
 // Plain data components. Systems (systems.h) hold the behaviour.
 
 #include <cstdint>
+#include <string>
 
 #include <glm/glm.hpp>
 
@@ -51,6 +52,7 @@ struct SceneObject {
   glm::vec3 scale{1.0f};
   glm::vec4 color{1.0f};
   std::uint64_t serial = 0;  // creation order; keeps save order and undo stable
+  std::string material;      // shapes: a material file from the material editor (empty: the prototype look)
 };
 
 // A mesh placed once in the world (e.g. the ground).

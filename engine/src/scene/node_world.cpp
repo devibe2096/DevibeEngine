@@ -183,6 +183,7 @@ std::optional<ObjectData> objectOfNode(const Node& n) {
   d.yawDeg = t.rotationDeg.y;
   d.scale = glm::abs(t.scale);
   d.color = n.getColor("color");
+  if (n.isSet("material")) d.material = n.getString("material");  // (the property comes from the material module)
   if (isLightKind(*kind)) {
     d.light.color = glm::vec3(n.getColor("light_color"));
     d.light.intensity = n.getFloat("light_energy");

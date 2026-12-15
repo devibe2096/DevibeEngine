@@ -12,6 +12,9 @@
 #if DEVIBE_MODULE_SEQUENCER
 #include "devibe/sequencer/sequencer.h"
 #endif
+#if DEVIBE_MODULE_MATERIAL
+#include "devibe/material/material.h"
+#endif
 
 namespace sandbox_modules::detail {
 
@@ -66,6 +69,27 @@ bool sequencerInspector(devibe::nodes::Node& node, EditorHost& host);
 ConsoleResult sequencerConsole(devibe::nodes::SceneTree& tree, const std::vector<std::string>& a, bool play, const ViewPose& view);
 // Sets a node off like a trigger of a sequence does (in modules.cpp: it knows the other modules).
 bool setOff(devibe::nodes::SceneTree& tree, devibe::nodes::Node& target, bool play);
+#endif
+
+#if DEVIBE_MODULE_MATERIAL
+// What the material screens share (made by materialsInit in modules.cpp).
+struct MaterialContext {
+  devibe::render::Renderer* renderer = nullptr;
+  devibe::material::Library* library = nullptr;
+  PreviewMeshes meshes;
+  float time = 0.0f;  // seconds, for materials that move
+};
+MaterialContext& materialContext();
+// The material editor window: the node graph, the preview, the selected node's values.
+void materialEditorWindow(EditorHost& host, bool* open);
+void materialEditorShow(const std::string& path);  // put this file into the editor
+bool materialEditorTakeWanted();
+// Under the properties of a node that can have a material: make a new one, edit it.
+bool materialInspector(devibe::nodes::Node& node, EditorHost& host);
+// Saves the graph the editor shows / makes it from a template, for the console.
+ConsoleResult materialConsole(devibe::nodes::SceneTree& tree, const std::vector<std::string>& a);
+std::string materialSelfCheck();
+std::string materialCreateFile(const std::string& templateId, const std::string& name, std::string* error);
 #endif
 
 }  // namespace sandbox_modules::detail

@@ -157,6 +157,9 @@ class Editor {
   void drawCollisionDebug();            // collision shapes as lines over the view (Show > Collision, or the selected shape)
   void drawDebugLines(const std::vector<sandbox_modules::DebugLine>& lines, bool in2D);  // lines of the scene over the view
   ImVec2 canvasToWindow(glm::vec2 canvas) const;  // a point of the 2D canvas in window pixels (2D view, or play)
+  // ---- materials made of nodes (material module): the material editor window
+  bool showMaterial_ = false;
+  int materialFocus_ = 0;  // frames until the window is brought to the front
   // ---- cutscenes (sequencer module): the timeline tab, cameras of the scene taking over the view
   bool showSequencer_ = true;
   void drawSequencerOverlays(bool ja);  // the fade, camera outlines, and the note that a moment is shown

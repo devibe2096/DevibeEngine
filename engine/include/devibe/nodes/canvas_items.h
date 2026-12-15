@@ -50,6 +50,9 @@ class CanvasPainter {
   float lineHeight(float sizeUnits) const;
   void setClip(render::Rect clip) { clip_ = clip; }
   render::Rect clip() const { return clip_; }
+  // Shapes and pictures painted from now on are drawn by this material file (text is not).
+  // Empty: the usual way. CanvasItems::draw sets it from each node's "material" property.
+  void setMaterial(std::string path) { material_ = std::move(path); }
   // True in the editor's 2D view: drawers may add helpers (camera frames, markers) that play hides.
   bool editorView = false;
 
@@ -58,6 +61,7 @@ class CanvasPainter {
   canvas::FontAtlas* font_;
   glm::mat3 view_;
   render::Rect clip_;
+  std::string material_;
   float viewScale() const;
   void quad(const std::array<glm::vec2, 4>& p, const std::array<glm::vec2, 4>& uv, glm::vec4 color,
             canvas::DrawCommand::Source source, const std::string& image);

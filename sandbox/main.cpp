@@ -117,6 +117,7 @@ struct Options {
   bool lookAt = false;
   float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
   bool noSplash = false;
+  std::string freshProject;  // --fresh-project NAME: an empty project made new in the temp folder (tests that write files)
   std::string project, recentFile, projectBrowserShot;
   std::string splashShot;
   bool inputPanel = false;
@@ -168,6 +169,7 @@ Options parseOptions(int argc, char** argv) {
     }
     else if (!std::strcmp(a, "--no-splash")) o.noSplash = true;
     else if (!std::strcmp(a, "--project")) o.project = next();
+    else if (!std::strcmp(a, "--fresh-project")) o.freshProject = next();
     else if (!std::strcmp(a, "--recent-file")) o.recentFile = next();
     else if (!std::strcmp(a, "--project-list-shot")) o.projectBrowserShot = next();
     else if (!std::strcmp(a, "--splash-shot")) o.splashShot = next();
@@ -934,6 +936,17 @@ int main(int argc, char** argv) {
   if (!opt.project.empty()) {
     std::string error;
     chosen = project::loadProject(fs::absolute(opt.project), &error);
+    if (!chosen) {
+      std::fprintf(stderr, "%s\n", error.c_str());
+      return 1;
+    }
+  } else if (!opt.freshProject.empty()) {
+    // an empty project made new each run, so a test that writes files never touches a real one
+    const fs::path dir = fs::temp_directory_path() / "devibe_test_projects" / fs::path(opt.freshProject).filename();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::string error;
+    chosen = project::createProject(dir, opt.freshProject, DEVIBE_VERSION, &error);
     if (!chosen) {
       std::fprintf(stderr, "%s\n", error.c_str());
       return 1;

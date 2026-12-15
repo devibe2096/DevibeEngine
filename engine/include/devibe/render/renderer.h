@@ -9,10 +9,12 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "devibe/render/material_ir.h"
 #include "devibe/render/particles.h"
 #include "devibe/render/post_process.h"
 
@@ -90,6 +92,26 @@ struct DrawItem {
   bool lit = false;
   // Lit items only: a surface drawn by the shader itself instead of the texture.
   SurfaceMaterial material = SurfaceMaterial::Texture;
+  // A material made in the material editor (createMaterial). When valid it decides how the item
+  // looks and how it is blended; lit, material and blend above are not used. The tint is what
+  // the material reads as "object color" (its alpha fades see-through materials); the texture is
+  // what it reads as the item's own picture.
+  MaterialHandle graph;
+};
+
+// A picture drawn off screen: material previews, thumbnails.
+struct PreviewHandle {
+  std::uint32_t id = 0;
+  bool valid() const { return id != 0; }
+};
+
+struct PreviewScene {
+  glm::mat4 viewProjection{1.0f};
+  glm::vec3 eye{0.0f};
+  SceneLights lights;
+  glm::vec4 clearColor{0.08f, 0.08f, 0.08f, 1.0f};
+  std::span<const DrawItem> items;
+  bool unlit = false;  // materials show base color + emissive as they are, no lights (tests)
 };
 
 // ---- 2D overlay (screen space) ----
@@ -112,6 +134,10 @@ struct OverlayBatch {
   TextureHandle texture;                   // invalid = plain white (solid colors)
   Rect clip{0, 0, 1e9f, 1e9f};             // pixels outside are not drawn
   bool alphaOnlyTexture = false;           // texture is a font atlas: use its red channel as alpha
+  MaterialHandle material;                 // valid: drawn by this material (no lights on the canvas) instead of the texture
+  // With a material: window pixels -> canvas units. The material's "world position" is the
+  // canvas position / 64 (64 canvas units count as one meter, like for 2D particles).
+  glm::mat3 materialSpace{1.0f};
 };
 
 class Renderer {
@@ -154,6 +180,30 @@ class Renderer {
   virtual void submitParticles(ParticleBufferHandle buffer, const ParticleDrawParams& params) = 0;
   // Reads the particles back from the graphics card (tests and counters; slow).
   virtual std::vector<ParticleState> readParticles(ParticleBufferHandle buffer) = 0;
+
+  // ---- materials made of steps (devibe/render/material_ir.h)
+  // Makes the shaders of a material. textures: one per MaterialProgram::textures entry (an invalid
+  // one reads as white). Gives an invalid handle when the program is not well formed or the
+  // shader does not compile; *error then says why.
+  virtual MaterialHandle createMaterial(const MaterialProgram& program, std::span<const TextureHandle> textures,
+                                        std::string* error = nullptr) = 0;
+  // Replaces a material; everything drawn with the handle changes. False: it stays as it was.
+  virtual bool updateMaterial(MaterialHandle material, const MaterialProgram& program, std::span<const TextureHandle> textures,
+                              std::string* error = nullptr) = 0;
+  virtual void destroyMaterial(MaterialHandle material) = 0;
+  // Another value for one of the material's parameters, without making the shader again.
+  virtual void setMaterialParam(MaterialHandle material, int index, glm::vec4 value) = 0;
+  // The time materials see (seconds). Stays until set again.
+  virtual void setTime(float seconds) = 0;
+
+  // ---- pictures drawn off screen (not part of the frame; drawn right away)
+  virtual PreviewHandle createPreview(int width, int height) = 0;
+  virtual void destroyPreview(PreviewHandle preview) = 0;
+  virtual void drawPreview(PreviewHandle preview, const PreviewScene& scene) = 0;
+  // The id the editor panels draw the picture with (ImGui::Image). Its first row is the bottom
+  // one (as OpenGL keeps pictures), so show it with the v coordinates swapped: uv0 (0,1), uv1 (1,0).
+  virtual std::uint64_t previewTextureId(PreviewHandle preview) const = 0;
+  virtual std::vector<std::uint8_t> readPreview(PreviewHandle preview) = 0;  // RGBA, rows top to bottom
 
   // Reads the current frame back (RGBA, rows top to bottom). Used for screenshots and tests.
   virtual std::vector<std::uint8_t> readPixels(int width, int height) = 0;

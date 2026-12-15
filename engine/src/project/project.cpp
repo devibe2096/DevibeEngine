@@ -56,6 +56,7 @@ const char* kProjectReadme = R"(# このフォルダーについて（Devibe Eng
 | scenes/ | シーン（*.scene.json）。main.scene.json がはじめに開く |
 | ui/ | 画面の UI（*.ui.json、Canvas Conductor の形式） |
 | images/ | 画像（png, jpg …） |
+| materials/ | マテリアル（*.material.json、マテリアルエディターで作る材質） |
 | models/ | 3D モデル（gltf, glb） |
 | audio/ | 音（wav, ogg, mp3） |
 | scripts/ | ゲームのコード |
@@ -70,9 +71,9 @@ project.devibe.json がプロジェクトの目印です（名前、はじめに
 
 const std::vector<FolderInfo>& standardFolders() {
   static const std::vector<FolderInfo> folders = {
-      {"scenes", AssetKind::Scene, "シーン"}, {"ui", AssetKind::Ui, "UI"},         {"images", AssetKind::Image, "画像"},
-      {"models", AssetKind::Model, "モデル"}, {"audio", AssetKind::Audio, "音"},    {"scripts", AssetKind::Script, "スクリプト"},
-      {"fonts", AssetKind::Font, "フォント"}, {"data", AssetKind::Data, "データ"},
+      {"scenes", AssetKind::Scene, "シーン"},          {"ui", AssetKind::Ui, "UI"},           {"images", AssetKind::Image, "画像"},
+      {"materials", AssetKind::Material, "マテリアル"}, {"models", AssetKind::Model, "モデル"}, {"audio", AssetKind::Audio, "音"},
+      {"scripts", AssetKind::Script, "スクリプト"},     {"fonts", AssetKind::Font, "フォント"}, {"data", AssetKind::Data, "データ"},
   };
   return folders;
 }
@@ -91,6 +92,7 @@ AssetKind assetKindFromName(const fs::path& file) {
   };
   if (ends(".scene.json")) return AssetKind::Scene;
   if (ends(".ui.json")) return AssetKind::Ui;
+  if (ends(".material.json")) return AssetKind::Material;
   for (const char* e : {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".psd", ".hdr", ".ktx2", ".dds"})
     if (ends(e)) return AssetKind::Image;
   for (const char* e : {".gltf", ".glb", ".fbx", ".obj", ".blend"})

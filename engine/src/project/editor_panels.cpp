@@ -262,7 +262,7 @@ std::optional<std::uint32_t> standardFolderColor(const std::string& topFolder) {
   static const std::map<std::string, std::uint32_t> colors = {
       {"scenes", 0xF5A63C}, {"ui", 0xB27CF0},    {"images", 0x6CC46C}, {"models", 0x4FA3F0},
       {"audio", 0x3EC9C0},  {"scripts", 0xF0D85A}, {"fonts", 0xF27BB0}, {"data", 0x9AA5B5},
-      {"exports", 0x8A8F98},
+      {"exports", 0x8A8F98}, {"materials", 0x40C040},
   };
   const auto it = colors.find(topFolder);
   if (it == colors.end()) return std::nullopt;

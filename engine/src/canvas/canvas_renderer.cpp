@@ -87,6 +87,10 @@ void CanvasRenderer::submit(const DrawList& list, FontAtlas& font) {
       b.texture = image(c.image);
       if (!b.texture.valid()) continue;
     }
+    if (!c.material.empty() && materialResolver_) {
+      b.material = materialResolver_(c.material);
+      b.materialSpace = c.toCanvas;
+    }
     renderer_.submitOverlay(b);
   }
 }

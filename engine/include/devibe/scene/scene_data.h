@@ -21,6 +21,9 @@ struct ObjectData {
   glm::vec4 color{1.0f};
   PostVolume volume;  // only used by PrefabKind::PostVolume
   Light light;        // only used by the light kinds
+  // Shapes only: a material file made in the material editor (inside the project). Empty: the
+  // prototype look. It lives on the node (property "material"); the object list does not save it.
+  std::string material;
 
   bool operator==(const ObjectData&) const = default;
 };

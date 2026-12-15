@@ -460,6 +460,12 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     print(std::string("OK: ") + n->path() + (want ? " は鳴っている" : " は鳴っていない"));
     return true;
   }
+  // ---- materials (docs/materials.md): material ... / expect material ...
+  if (c == "material" || (c == "expect" && a.size() >= 2 && a[1] == "material")) {
+    const sandbox_modules::ConsoleResult r = sandbox_modules::materialConsole(ed.tree_, a);
+    for (std::size_t i = 0; i < r.lines.size(); ++i) print(r.lines[i], !r.ok && i + 1 == r.lines.size() ? 2 : 0);
+    return r.ok;
+  }
   // ---- sequencer (docs/sequencer.md): seq ... / expect seq ...
   if (c == "seq" || (c == "expect" && a.size() >= 2 && a[1] == "seq")) {
     sandbox_modules::EditorHost host = ed.moduleHost(true);

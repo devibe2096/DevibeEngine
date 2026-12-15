@@ -2,7 +2,9 @@
 // The live scene: turning ObjectData into entities and back, and the rules that need to know
 // about placed objects (stacking, walking on blocks, picking with the mouse, drawing).
 
+#include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -64,6 +66,10 @@ void syncSceneObjects(ecs::Registry& registry, ecs::Entity highlighted, float ti
 // Draws the prototype shapes (billboards are drawn by renderSceneSystem).
 void renderShapesSystem(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
                         ecs::Entity highlighted, float timeSeconds);
+// Shapes with a material file are drawn with the material this gives for the file's path (an
+// invalid handle: the prototype look). The material module sets it; without it nothing changes.
+using MaterialResolver = std::function<render::MaterialHandle(const std::string& path)>;
+void setMaterialResolver(MaterialResolver resolver);
 // Post process volumes, seen only while editing: a small marker to click and a faint box.
 inline constexpr float kVolumeMarkerSize = 0.5f;
 void renderVolumes(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,

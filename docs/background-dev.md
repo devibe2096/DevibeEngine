@@ -37,6 +37,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 
 どれか 1 つでもコマンドが失敗すると終了コード 1。`--project フォルダー` で別のプロジェクトを開ける（ないときは `projects/starter`）。
 `--size 幅 高さ` で窓の大きさを変えられる（`--size 1920 1080` など。別の大きさでパネルの並びを確かめる画面用）。
+`--fresh-project 名前` は、一時フォルダーに空のプロジェクトを毎回作り直して開く（ファイルを作るテスト用。本物のプロジェクトを汚さない）。
 ファイルはプロジェクトのフォルダーから見た場所でもよい（`save scenes/test.scene.json`）。
 
 ### コマンド
@@ -70,6 +71,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `collision` / `trace …` / `events` / `player X Y Z` / `expect trace・overlap・event・near …` | 当たり判定（[collision.md](collision.md)） |
 | `effect 名前` / `particles …` / `expect particles …` | パーティクル（[particles.md](particles.md)） |
 | `seq …` / `expect seq …` / `expect fade …` / `expect view …` | シーケンサー（[sequencer.md](sequencer.md)） |
+| `material …` / `expect material …` | マテリアル（[materials.md](materials.md)） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |
 | `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |
 | `quit` | 終わる（ウィンドウなしのときだけ。エディターはコマンドでは閉じない） |

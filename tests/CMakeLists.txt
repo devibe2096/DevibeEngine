@@ -135,6 +135,7 @@ endfunction()
 devibe_module_test(collision)
 devibe_module_test(particles)
 devibe_module_test(sequencer)
+devibe_module_test(material)
 
 # Particle effects (particles module): the GPU's simulation step gives the same particles as the CPU
 # reference; ready-made effects come alive in the editor's preview and in play; a one-shot effect ends;
@@ -144,6 +145,19 @@ if(DEVIBE_MODULE_PARTICLES)
            COMMAND DevibeSandbox --new --run
                    "modules; particles check; effect Fountain; set Scene/Fountain position 2 0 2; frames 60; expect particles Scene/Fountain/Emitter 200; particles Scene/Fountain/Emitter; effect Fire; frames 30; expect particles Scene/Fire/Flames 50; expect particles Scene/Fire/Smoke 3; add ParticleSystem3D Scene Plain; expect nodes 53; frames 20; expect particles Scene/Plain/Emitter 30; set Scene/Plain/Emitter template 6; frames 20; expect particles Scene/Plain/Emitter 20; set Scene/Plain/Emitter spawn_rate 0; frames 600; expect particles Scene/Plain/Emitter 0 0; save ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; play; frames 5; expect particles Scene/Fountain/Emitter 1 60; frames 60; expect particles Scene/Fountain/Emitter 200; effect Explosion; frames 3; expect particles Scene/Explosion/Flash 400; frames 240; expect particles Scene/Explosion/Flash 0 0; particles restart Scene/Explosion; frames 3; expect particles Scene/Explosion/Flash 400; edit; expect nodes 53; new 2d; effect Snow Scene 2d; frames 30; expect particles Scene/Snow/Flakes 100; play; frames 20; expect particles Scene/Snow/Flakes 100; edit; new; open ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; expect prop Scene/Fire/Smoke sprite 3; frames 30; expect particles Scene/Fire/Flames 50")
   set_tests_properties(sandbox_particles PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()
+
+# Materials made of nodes (material module), in a project made new in the temp folder: the graphics
+# card computes every node and every ready-made material like the CPU does; a material file is
+# made, put on a shape, changed from the console (a node added and wired), broken (two numbers into
+# a color: an error, the last good look stays) and mended; see-through, glowing and cut-out
+# materials draw; the material editor window draws; save / open keeps the material; a sprite in a
+# 2D scene is drawn by a material too.
+if(DEVIBE_MODULE_MATERIAL AND DEVIBE_MODULE_2D)
+  add_test(NAME sandbox_material
+           COMMAND DevibeSandbox --fresh-project MaterialTest --new --run
+                   "modules; material check; material new Metal Gold; expect material materials/Gold.material.json ok; expect material materials/Gold.material.json params 1; expect material materials/Gold.material.json nodes 4; add MeshInstance3D Scene Ball; set Scene/Ball mesh 4; set Scene/Ball position 2 0 2; set Scene/Ball material materials/Gold.material.json; frames 3; material add materials/Gold.material.json Multiply; material connect materials/Gold.material.json 2 out 5 a; material value materials/Gold.material.json 5 b 0.5; material connect materials/Gold.material.json 5 out out baseColor; expect material materials/Gold.material.json ok; expect material materials/Gold.material.json nodes 5; frames 3; material add materials/Gold.material.json TexCoord; material connect materials/Gold.material.json 6 out out baseColor; expect material materials/Gold.material.json error; frames 3; material connect materials/Gold.material.json 5 out out baseColor; expect material materials/Gold.material.json ok; material new Water Pond; material new Hologram Holo; material new Dissolve Melt; add MeshInstance3D Scene Pool; set Scene/Pool material materials/Pond.material.json; add MeshInstance3D Scene Ghost; set Scene/Ghost material materials/Holo.material.json; add MeshInstance3D Scene Wall; set Scene/Wall material materials/Melt.material.json; frames 5; material open materials/Pond.material.json; frames 4; material info materials/Pond.material.json; material; play; frames 5; edit; save scenes/materials.scene.json; new; open scenes/materials.scene.json; expect prop Scene/Ball material materials/Gold.material.json; frames 3; new 2d; add Sprite2D Scene Hero; material new SpriteFlash Flash; set Scene/Hero material materials/Flash.material.json; frames 3; play; frames 3; edit; expect prop Scene/Hero material materials/Flash.material.json")
+  set_tests_properties(sandbox_material PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
 
 # Cutscenes (sequencer module): a door lifted by keys, a camera cut, a fade, a trigger that starts an

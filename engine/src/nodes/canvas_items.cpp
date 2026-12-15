@@ -36,12 +36,16 @@ void CanvasPainter::quad(const std::array<glm::vec2, 4>& p, const std::array<glm
   canvas::DrawCommand* cmd = out_.commands.empty() ? nullptr : &out_.commands.back();
   const bool sameClip = cmd && cmd->clip.x == clip_.x && cmd->clip.y == clip_.y && cmd->clip.w == clip_.w &&
                         cmd->clip.h == clip_.h;
-  if (!cmd || cmd->source != source || cmd->image != image || !sameClip) {
+  static const std::string kNoMaterial;
+  const std::string& material = source == canvas::DrawCommand::Source::Font ? kNoMaterial : material_;  // letters stay letters
+  if (!cmd || cmd->source != source || cmd->image != image || cmd->material != material || !sameClip) {
     canvas::DrawCommand c;
     c.firstIndex = out_.indices.size();
     c.clip = clip_;
     c.source = source;
     c.image = image;
+    c.material = material;
+    if (!material.empty()) c.toCanvas = glm::inverse(view_);
     out_.commands.push_back(c);
     cmd = &out_.commands.back();
   }
@@ -205,8 +209,12 @@ std::vector<const Node*> CanvasItems::drawOrder(const SceneTree& tree) const {
 void CanvasItems::draw(const SceneTree& tree, CanvasPainter& painter) const {
   for (const Node* n : drawOrder(tree)) {
     const CanvasItemType* t = typeFor(n->type());
-    if (t && t->draw) t->draw(*n, transformOf(*n), painter);
+    if (!t || !t->draw) continue;
+    // a node with a material file (the material module's "material" property) is drawn by it
+    painter.setMaterial(n->isSet("material") ? n->getString("material") : std::string{});
+    t->draw(*n, transformOf(*n), painter);
   }
+  painter.setMaterial({});
 }
 
 NodeId CanvasItems::pick(const SceneTree& tree, glm::vec2 point) const {

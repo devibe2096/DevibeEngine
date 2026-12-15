@@ -113,6 +113,8 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   sandbox_modules::particlesInit(renderer_, toUtf8(project_.dir));
   sceneDir_ = project_.scenesDir();
   assets_ = scene::createSceneAssets(renderer_);
+  // materials made of nodes: 3D shapes with a "material" property are drawn by them from now on
+  sandbox_modules::materialsInit(renderer_, toUtf8(project_.dir), {assets_.sphere, assets_.cube, assets_.meshes.groundQuad, assets_.grid});
   scene::createGround(reg_, assets_);
   code_.setRoot(root_);
   // game UI: parts from Canvas Conductor's format (+ game/ui/components/*.json if present)
@@ -120,6 +122,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   if (fs::exists(project_.uiDir() / "components", ec)) uiCatalog_.loadDirectory(toUtf8(project_.uiDir() / "components"));
   if (!uiFont_.loadSystemFont()) std::fprintf(stderr, "[UI] no system font found; UI text will be empty\n");
   uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(project_.dir));
+  sandbox_modules::materialsAttach(*uiRenderer_);  // ... and 2D / UI nodes too
   gameInput_ = std::make_unique<GameInput>(project_.inputFile());
   reloadHud();
   fast_ = std::make_unique<FastScenePanel>(*this, renderer_);
@@ -132,6 +135,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
 
 Editor::~Editor() {
   sandbox_modules::particlesShutdown();  // its GPU buffers go while the renderer is still there
+  sandbox_modules::materialsShutdown();
 }
 
 void Editor::requestOpenScene(const fs::path& path, bool play) {
@@ -680,8 +684,11 @@ void Editor::update(float dt) {
   if (statusTime_ > 0.0f) statusTime_ -= dt;
   platform::Input& in = window_.input();
   const ImGuiIO& io = ImGui::GetIO();
-  const bool typing = io.WantTextInput;
+  // (a module's own editor - the material graph - may have the keyboard: then the keys are its)
+  const bool typing = io.WantTextInput || (mode_ == Mode::Edit && sandbox_modules::keyboardTaken());
   const bool ctrl = in.down(Key::LeftCtrl);
+  renderer_.setTime(time_);  // materials that move
+  sandbox_modules::materialsUpdate(dt);
 
   if (!typing) {
     if (in.pressed(Key::Tab) && !hud_.wantsKeyboard()) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
@@ -919,7 +926,7 @@ void Editor::updateCarry(bool grabPressed) {
 void Editor::updateEdit(float dt) {
   platform::Input& in = window_.input();
   const ImGuiIO& io = ImGui::GetIO();
-  const bool keys = !io.WantTextInput;
+  const bool keys = !io.WantTextInput && !sandbox_modules::keyboardTaken();
   const bool mouseFree = !io.WantCaptureMouse;
   const bool ctrl = in.down(Key::LeftCtrl);
   const bool shift = in.down(Key::LeftShift);
@@ -1255,19 +1262,19 @@ void Editor::drawUi() {
       if (showFast_) fast_->draw(ja, &showFast_);
       focus("###details");
       if (showDetails_) drawNodeInspector(ja);
-      if (sandbox_modules::hasSequencer()) {  // the timeline of cutscenes (a tab next to the content browser)
-        focus(sandbox_modules::kSequencerWindowId);
-        if (showSequencer_) {
-          sandbox_modules::EditorHost host = moduleHost(ja);
-          sandbox_modules::sequencerPanel(host, &showSequencer_);
-        }
-      }
       focus("###content");
       if (showContent_) drawContentBrowser(ja);
       focus(FileSystemPanel::kWindowId);
       if (showFiles_) files_->draw(ja, &showFiles_);
       focus(Console::kWindowId);
       if (showConsole_) console_->draw(ja, &showConsole_);
+      if (sandbox_modules::hasSequencer()) {  // the timeline of cutscenes: a tab after the content browser and the console
+        focus(sandbox_modules::kSequencerWindowId);
+        if (showSequencer_) {
+          sandbox_modules::EditorHost host = moduleHost(ja);
+          sandbox_modules::sequencerPanel(host, &showSequencer_);
+        }
+      }
     }
   }
   if (!docked) drawStatusBar(ja);  // while editing with panels, messages are in the status bar at the bottom
@@ -1277,6 +1284,16 @@ void Editor::drawUi() {
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
   if (showCollisionSettings_ && mode_ == Mode::Edit) sandbox_modules::collisionSettingsWindow(&showCollisionSettings_, ja, toUtf8(project_.dir));
+  // the material editor: a window of its own, brought up by a material file, the inspector, or the menu
+  if (sandbox_modules::materialEditorWanted()) {
+    showMaterial_ = true;
+    materialFocus_ = 2;
+  }
+  if (showMaterial_ && mode_ == Mode::Edit && sandbox_modules::hasMaterials()) {
+    if (materialFocus_ > 0 && --materialFocus_ == 0) ImGui::SetNextWindowFocus();
+    sandbox_modules::EditorHost host = moduleHost(ja);
+    sandbox_modules::materialEditor(host, &showMaterial_);
+  }
   drawViewportToolbar(ja);
   if (mode_ == Mode::Edit && !view2D_ && show_.axes) {
     // corner axes, bottom right above the status bar
@@ -1577,8 +1594,13 @@ void Editor::drawContentBrowser(bool ja) {
       ImGui::SetTooltip("%s\n%.1f KB", toUtf8(a.relative).c_str(), static_cast<double>(a.bytes) / 1024.0);
       if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         const fs::path full = project_.dir / a.relative;
-        if (!isScene) openWithSystem(full);
-        else requestOpenScene(full, false);
+        if (isScene) requestOpenScene(full, false);
+        else if (a.kind == project::AssetKind::Material && sandbox_modules::hasMaterials()) {
+          const std::u8string relative = a.relative.generic_u8string();  // "materials/gold.material.json"
+          sandbox_modules::materialEditorOpen(std::string(relative.begin(), relative.end()));
+        } else {
+          openWithSystem(full);
+        }
       }
     }
     ImGui::PopID();

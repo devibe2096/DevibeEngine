@@ -335,6 +335,10 @@ void Editor::drawMenuBar(bool ja) {
       showSequencer_ = !showSequencer_;
       if (showSequencer_) focusPanel(sandbox_modules::kSequencerWindowId);
     }
+    if (sandbox_modules::hasMaterials() && ImGui::MenuItem(T(ja, "マテリアルエディター（ノードで材質を作る）", "Material editor (materials made of nodes)"), nullptr, showMaterial_)) {
+      showMaterial_ = !showMaterial_;
+      if (showMaterial_) materialFocus_ = 2;
+    }
     ImGui::Separator();
     if (ImGui::BeginMenu(T(ja, "レイアウト", "Layout"))) {
       if (ImGui::MenuItem(T(ja, "Godot 風（左にシーン、右にインスペクター）", "Like Godot (scene left, inspector right)"), nullptr,
