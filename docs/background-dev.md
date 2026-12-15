@@ -36,6 +36,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 ```
 
 どれか 1 つでもコマンドが失敗すると終了コード 1。`--project フォルダー` で別のプロジェクトを開ける（ないときは `projects/starter`）。
+`--size 幅 高さ` で窓の大きさを変えられる（`--size 1920 1080` など。別の大きさでパネルの並びを確かめる画面用）。
 ファイルはプロジェクトのフォルダーから見た場所でもよい（`save scenes/test.scene.json`）。
 
 ### コマンド
@@ -48,7 +49,9 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `place 種類 X Y Z` | 物を置く（Ctrl+Z で戻せる） |
 | `select 番号` / `delete [番号]` / `move 番号 X Y Z` | 選ぶ・消す・動かす |
 | `undo` / `redo` | 戻す・やり直す |
-| `new` / `open ファイル` / `save [ファイル]` | シーン |
+| `new` / `new 2d` / `open ファイル` / `save [ファイル]` | シーン（`new 2d` は空の 2D シーン） |
+| `layout godot` / `layout unreal` | パネルの並び |
+| `panel 名前` | タブを前に出す（`tools` `outliner` `fastscene` `details` `content` `filesystem` `console` `sequencer`） |
 | `play` / `edit` | プレイモード・編集モード |
 | `frames N` | ゲームを N フレーム進める（`--run` の同じ行のあとのコマンドは、進め終わってから動く） |
 | `screenshot ファイル.png` | 画面を保存 |
@@ -57,13 +60,16 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `tree` / `classes` | ノードの木 / 足せるノードの種類（モジュール名つき） |
 | `add 種類 [親] [名前]` / `node パス` | ノードを足す / 選ぶ（パスは `Scene/HUD/Menu` の形） |
 | `set パス プロパティ 値` / `get パス プロパティ` | プロパティを変える / 見る |
-| `reparent パス 親` / `remove パス` | 親を変える（場所は保つ）/ 消す |
+| `reparent パス 親` / `rename パス 名前` / `remove パス` | 親を変える（場所は保つ）/ 名前を変える / 消す |
 | `view 2d` / `view 3d` | 2D ビュー（2D と UI）/ 3D ビュー |
 | `rect パス` | UI の部品の四角（画面 1280×720 での位置と大きさ） |
 | `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
 | `modules` | 入っているモジュール |
 | `sound パス` / `expect playing パス [false]` | 音のノードを鳴らす / 鳴っているか（ウィンドウなしでは無音で混ぜるだけ） |
 | `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
+| `collision` / `trace …` / `events` / `player X Y Z` / `expect trace・overlap・event・near …` | 当たり判定（[collision.md](collision.md)） |
+| `effect 名前` / `particles …` / `expect particles …` | パーティクル（[particles.md](particles.md)） |
+| `seq …` / `expect seq …` / `expect fade …` / `expect view …` | シーケンサー（[sequencer.md](sequencer.md)） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |
 | `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |
 | `quit` | 終わる（ウィンドウなしのときだけ。エディターはコマンドでは閉じない） |

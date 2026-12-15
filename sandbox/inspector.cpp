@@ -186,7 +186,13 @@ void Editor::drawNodeInspector(bool ja) {
   }
   ImGui::SetNextItemWidth(-FLT_MIN);
   ImGui::InputText("##name", inspectorName_, sizeof(inspectorName_));
-  if (ImGui::IsItemDeactivatedAfterEdit() && inspectorName_[0] && tree_.rename(n->id(), inspectorName_)) done = true;
+  if (ImGui::IsItemDeactivatedAfterEdit() && inspectorName_[0]) {
+    const std::string before = n->path();
+    if (tree_.rename(n->id(), inspectorName_)) {
+      nodePathChanged(before, *n);
+      done = true;
+    }
+  }
   ImGui::TextDisabled("%s  (%s)", cls ? (ja ? cls->labelJa.c_str() : cls->name.c_str()) : n->type().c_str(), n->type().c_str());
   if (cls && !cls->descriptionJa.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", cls->descriptionJa.c_str());
 
@@ -239,7 +245,10 @@ void Editor::drawNodeInspector(bool ja) {
   }
 
   // what a module adds for this node (e.g. the collision answers per channel)
-  done |= sandbox_modules::inspectorExtras(*n, tree_, ja);
+  {
+    sandbox_modules::EditorHost host = moduleHost(ja);
+    done |= sandbox_modules::inspectorExtras(*n, host);
+  }
 
   // values the classes do not know (a module that is switched off): kept, shown read-only
   std::vector<std::string> unknown;

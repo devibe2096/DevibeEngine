@@ -12,6 +12,7 @@
 | audio | `DEVIBE_MODULE_AUDIO` | AudioStreamPlayer・AudioStreamPlayer3D（`engine/modules/audio`）。外すと miniaudio もダウンロードしない | なし |
 | particles | `DEVIBE_MODULE_PARTICLES` | GPU パーティクル（Niagara 風）。ParticleSystem3D / 2D と ParticleEmitter3D / 2D、テンプレート（`engine/modules/particles`、[particles.md](particles.md)） | なし |
 | collision | `DEVIBE_MODULE_COLLISION` | 当たり判定（Unreal と同じチャンネル・応答・プリセット）。BoxCollision3D など 3D・2D の形のノード、トレース、イベント（`engine/modules/collision`、[collision.md](collision.md)） | なし |
+| sequencer | `DEVIBE_MODULE_SEQUENCER` | カットシーン（Unreal の Sequencer 風）。Sequence と Camera3D、トラックとキー、カメラカット、きっかけ、フェード、タイムラインのパネル（`engine/modules/sequencer`、[sequencer.md](sequencer.md)） | なし（collision・particles・audio・animation があれば、きっかけや「入ったら始める」で使う） |
 
 ## 外し方
 

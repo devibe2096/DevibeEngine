@@ -64,6 +64,45 @@ float wrapDegrees(float d) {
   return d;
 }
 
+// Makes the dock area a tab sits in at least this tall, taking the room from the area above or
+// below it (the timeline needs more rows than the content browser it shares the bottom with).
+void growDockAreaOf(const char* windowId, float wantedHeight) {
+  ImGuiWindow* w = ImGui::FindWindowByID(ImHashStr(windowId));
+  ImGuiDockNode* node = w ? w->DockNode : nullptr;
+  ImGuiDockNode* parent = node ? node->ParentNode : nullptr;
+  if (!parent || parent->SplitAxis != ImGuiAxis_Y || !parent->ChildNodes[0] || !parent->ChildNodes[1]) return;
+  ImGuiDockNode* other = parent->ChildNodes[0] == node ? parent->ChildNodes[1] : parent->ChildNodes[0];
+  const float total = node->Size.y + other->Size.y;
+  const float height = std::min(wantedHeight, total * 0.55f);
+  if (node->Size.y >= height) return;
+  node->SizeRef.y = height;
+  other->SizeRef.y = total - height;
+}
+
+// The orbit camera as a place and a direction, and back (cameras of the scene are given like that).
+sandbox_modules::ViewPose viewPoseOf(const scene::OrbitCamera& c) {
+  sandbox_modules::ViewPose v;
+  v.position = c.position();
+  const glm::vec3 d = c.target - v.position;
+  const float len = glm::length(d);
+  if (len > 1e-6f) v.forward = d / len;
+  v.fovDeg = c.fovDeg;
+  v.focusDistance = std::max(0.1f, c.distance);
+  return v;
+}
+
+scene::OrbitCamera cameraFromPose(const sandbox_modules::ViewPose& v, const scene::OrbitCamera& base) {
+  scene::OrbitCamera c = base;  // keeps the near and far planes
+  c.orthographic = false;
+  c.fovDeg = std::clamp(v.fovDeg, 5.0f, 120.0f);
+  c.distance = std::max(0.1f, v.focusDistance);
+  // the orbit camera sits at target - forward * distance, so yaw / pitch are those of -forward
+  c.yawDeg = std::abs(v.forward.x) < 1e-6f && std::abs(v.forward.z) < 1e-6f ? base.yawDeg : glm::degrees(std::atan2(-v.forward.x, -v.forward.z));
+  c.pitchDeg = glm::degrees(std::asin(std::clamp(-v.forward.y, -1.0f, 1.0f)));
+  c.target = v.position + v.forward * c.distance;
+  return c;
+}
+
 }  // namespace
 
 Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
@@ -238,6 +277,8 @@ void Editor::newScene() {
   add(PrefabKind::GrassBlock, {-6.0f, 1.0f, -2.0f}, {1, 1, 1});
   add(PrefabKind::DirtBlock, {-2.0f, 0.0f, -1.0f}, {1, 1, 1});
 
+  sandbox_modules::sequencerEndPreview(tree_, true);  // the timeline lets go of the scene that goes away
+  releaseSceneCamera();
   scene::treeFromObjects(tree_, objs);
   world_.rebuild(reg_, assets_, tree_);
   settings_ = scene::SceneSettings{};
@@ -251,6 +292,8 @@ void Editor::newScene() {
 
 void Editor::newScene2D() {
   if (mode_ == Mode::Play) setMode(Mode::Edit);
+  sandbox_modules::sequencerEndPreview(tree_, true);
+  releaseSceneCamera();
   tree_.clear("Node2D", "Scene");
   world_.rebuild(reg_, assets_, tree_);  // a 2D scene has no 3D player
   settings_ = scene::SceneSettings{};
@@ -279,6 +322,8 @@ bool Editor::openScene(const fs::path& path) {
     return false;
   }
   if (mode_ == Mode::Play) setMode(Mode::Edit);
+  sandbox_modules::sequencerEndPreview(tree_, true);  // the timeline lets go of the scene that goes away
+  releaseSceneCamera();
   // files from before the node tree have only the flat list of objects
   if (data.nodes.empty() || !tree_.fromJson(data.nodes, &error)) scene::treeFromObjects(tree_, data.objects);
   world_.rebuild(reg_, assets_, tree_);
@@ -300,10 +345,13 @@ bool Editor::saveScene(const fs::path& path) {
   if (mode_ == Mode::Play) setMode(Mode::Edit);  // save the edited layout, not where play left things
   settingsFromCamera();
   syncWorld();
+  // What is saved is the scene as it was placed, not a moment of a sequence the timeline shows.
+  sandbox_modules::sequencerSuspend(tree_);
   scene::SceneData data;
   data.settings = settings_;
   data.objects = scene::objectsOfTree(tree_);
   data.nodes = tree_.toJson();
+  sandbox_modules::sequencerResume(tree_);
   std::string error;
   if (!scene::saveSceneFile(toUtf8(path), data, &error)) {
     setStatus("保存できませんでした: " + error);
@@ -419,12 +467,13 @@ bool Editor::importFromFile(const fs::path& path) {
 }
 
 void Editor::settingsFromCamera() {
-  settings_.cameraYawDeg = camera_.yawDeg;
-  settings_.cameraPitchDeg = camera_.pitchDeg;
-  settings_.cameraDistance = camera_.distance;
-  settings_.cameraFovDeg = camera_.fovDeg;
-  settings_.cameraOrthographic = camera_.orthographic;
-  settings_.cameraOrthoHeight = camera_.orthoHeight;
+  const scene::OrbitCamera& own = ownCamera();  // not a camera of the scene that shows the picture right now
+  settings_.cameraYawDeg = own.yawDeg;
+  settings_.cameraPitchDeg = own.pitchDeg;
+  settings_.cameraDistance = own.distance;
+  settings_.cameraFovDeg = own.fovDeg;
+  settings_.cameraOrthographic = own.orthographic;
+  settings_.cameraOrthoHeight = own.orthoHeight;
 }
 
 void Editor::cameraFromSettings() {
@@ -446,15 +495,24 @@ void Editor::setStatus(const std::string& text) {
 
 void Editor::commitEdit() {
   world_.pull(reg_, tree_, placeParent());
+  // While the timeline shows a moment of a sequence: with "auto key", a tracked value that was
+  // just changed becomes a key at that time.
+  const std::string keyed = sandbox_modules::sequencerBeforeCommit(tree_);
+  if (!keyed.empty()) setStatus(keyed);
   world_.push(reg_, assets_, tree_);
   syncSelection();
+  // The undo step holds the scene as it was placed (like the saved file), not the shown moment.
+  sandbox_modules::sequencerSuspend(tree_);
   history_.commit(tree_.toJson());
   dirty_ = true;
+  if (sandbox_modules::sequencerResume(tree_)) world_.push(reg_, assets_, tree_);
 }
 
 void Editor::applyUndoState(const std::string& state) {
   // the same node stays selected (ids are kept in the saved tree)
   if (!tree_.fromJson(state)) return;
+  sandbox_modules::sequencerTreeReplaced();  // the tree holds the scene as placed; a shown moment comes back on top
+  sandbox_modules::sequencerResume(tree_);
   world_.rebuild(reg_, assets_, tree_);
   if (!tree_.find(selNode_)) selNode_ = nodes::kNoNode;
   selected_ = world_.entityOf(selNode_);
@@ -561,7 +619,9 @@ void Editor::rotateSelected(float degrees) {
 
 void Editor::setMode(Mode mode) {
   if (mode == mode_) return;
+  releaseSceneCamera();  // each mode starts from its own camera; a camera of the scene takes over again right after
   if (mode == Mode::Play) {
+    sandbox_modules::sequencerEndPreview(tree_);  // a moment the timeline shows: back to the scene as placed first
     syncWorld();
     playSnapshot_ = tree_.toJson();
     ghost_.reset();
@@ -576,12 +636,14 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::collisionReset();  // overlaps start fresh: what already touches "begins" on the first frame
     sandbox_modules::collisionSync(tree_);
     sandbox_modules::particlesStart();  // effects with autoplay begin from nothing
+    sandbox_modules::sequencerStart(tree_);  // cutscenes with autoplay
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
     // back to editing: everything returns to where it was placed
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
+    sandbox_modules::sequencerStop();
     sandbox_modules::collisionReset();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
@@ -645,9 +707,11 @@ void Editor::update(float dt) {
   if (mode_ == Mode::Play) {
     updateHud();
     updateGameUi();
-    bool animated = false;
+    bool animated = false, sequenced = false;
     for (const std::string& e : sandbox_modules::animStep(tree_, dt, animated)) std::printf("[Anim] %s\n", e.c_str());
-    if (animated) world_.push(reg_, assets_, tree_);  // tweens on 3D nodes move them in the world
+    // cutscenes: they move nodes, and set off sounds, effects, tweens and each other
+    for (const std::string& e : sandbox_modules::sequencerStep(tree_, dt, sequenced)) std::printf("[Sequence] %s\n", e.c_str());
+    if (animated || sequenced) world_.push(reg_, assets_, tree_);  // tweens and tracks on 3D nodes move them in the world
     sandbox_modules::audioUpdate(tree_, camera_.position(), camera_.target - camera_.position());  // the camera hears
     updatePlay(dt);
     if (mode_ == Mode::Play) {  // (Esc in updatePlay goes back to editing)
@@ -663,7 +727,10 @@ void Editor::update(float dt) {
     }
   } else {
     updateEdit(dt);
+    // the timeline's moment in the scene (and its play button): what it moves goes to the 3D world
+    if (mode_ == Mode::Edit && sandbox_modules::sequencerEditUpdate(tree_, dt)) world_.push(reg_, assets_, tree_);
   }
+  applySceneCamera();  // a camera of the scene may take over the view (a sequence's camera cut ...)
   // particle effects: the game's in play, a running preview while editing
   sandbox_modules::particlesUpdate(tree_, dt, mode_ == Mode::Edit);
 
@@ -752,17 +819,22 @@ void Editor::updatePlay(float dt) {
   platform::Input& in = window_.input();
   const ImGuiIO& io = ImGui::GetIO();
   const bool typingInHud = hud_.wantsKeyboard() || in.pressed(Key::Enter);
-  const bool keys = !io.WantTextInput && !typingInHud;
-  if (keys && in.pressed(Key::Escape)) {
+  const bool typing = io.WantTextInput || typingInHud;
+  if (!typing && in.pressed(Key::Escape)) {
     setMode(Mode::Edit);
     return;
   }
+  // a cutscene is on: the player and the camera are not steered (Esc above still goes back to editing)
+  const bool keys = !typing && !sandbox_modules::sequencerBlocksInput(tree_);
   const input::ActionState& act = gameInput_->state();
-  // camera: mouse wheel zooms; look_* actions (Q/E keys, right stick) turn and tilt
-  updateCameraControls(dt, false, !io.WantCaptureMouse && !hud_.wantsMouse());
+  // camera: mouse wheel zooms; look_* actions (Q/E keys, right stick) turn and tilt.
+  // While a camera of the scene shows the picture, the game's own camera (game) keeps following
+  // the player unseen; walking directions go by the camera that is on screen (camera_).
+  scene::OrbitCamera& game = ownCamera();
+  if (!ownCamera_) updateCameraControls(dt, false, !io.WantCaptureMouse && !hud_.wantsMouse());
   if (keys) {
-    camera_.yawDeg = wrapDegrees(camera_.yawDeg + (act.value("look_right") - act.value("look_left")) * 90.0f * dt);
-    camera_.pitchDeg = std::clamp(camera_.pitchDeg + (act.value("look_down") - act.value("look_up")) * 45.0f * dt, 20.0f, 85.0f);
+    game.yawDeg = wrapDegrees(game.yawDeg + (act.value("look_right") - act.value("look_left")) * 90.0f * dt);
+    game.pitchDeg = std::clamp(game.pitchDeg + (act.value("look_down") - act.value("look_up")) * 45.0f * dt, 20.0f, 85.0f);
     if (act.pressed("menu") && !in.pressed(Key::Escape)) hud_.visible = !hud_.visible;
   }
 
@@ -804,8 +876,7 @@ void Editor::updatePlay(float dt) {
     }
   }
   scene::billboardAnimationSystem(reg_, camera_.yawDeg, dt);
-  camera_.target = scene::smoothFollow(camera_.target, t.position - glm::vec3{0.0f, hop, 0.0f},
-                                       settings_.followSharpness, dt);
+  game.target = scene::smoothFollow(game.target, t.position - glm::vec3{0.0f, hop, 0.0f}, settings_.followSharpness, dt);
 }
 
 ecs::Entity Editor::spawnForTest(const scene::ObjectData& o) { return scene::spawnObject(reg_, assets_, o); }
@@ -1032,7 +1103,101 @@ void Editor::drawCollisionDebug() {
   if (!show_.collision && selected == nodes::kNoNode) return;
   const bool in2D = mode_ == Mode::Edit ? view2D_ : is2DScene();
   if (mode_ == Mode::Edit) sandbox_modules::collisionSync(tree_);  // in play the bodies are kept fresh every frame
-  const std::vector<sandbox_modules::DebugLine> lines = sandbox_modules::collisionLines(in2D, show_.collision, selected);
+  drawDebugLines(sandbox_modules::collisionLines(in2D, show_.collision, selected), in2D);
+}
+
+// ---------------------------------------------------------------- cameras of the scene and cutscenes
+
+void Editor::releaseSceneCamera() {
+  if (!ownCamera_) return;
+  camera_ = *ownCamera_;
+  ownCamera_.reset();
+}
+
+void Editor::applySceneCamera() {
+  std::optional<sandbox_modules::ViewPose> pose;
+  const bool play = mode_ == Mode::Play;
+  // (the 2D view and 2D games have no 3D camera to take over; 2D camera cuts go through camera2D())
+  if (play ? !is2DScene() : !view2D_) pose = sandbox_modules::sequencerCamera(tree_, viewPoseOf(ownCamera()), play);
+  if (!pose) {
+    releaseSceneCamera();
+    return;
+  }
+  if (!ownCamera_) ownCamera_ = camera_;
+  camera_ = cameraFromPose(*pose, *ownCamera_);
+}
+
+sandbox_modules::EditorHost Editor::moduleHost(bool ja) {
+  sandbox_modules::EditorHost h;
+  h.tree = &tree_;
+  h.selected = selNode_;
+  h.ja = ja;
+  h.view2D = view2D_;
+  h.view = viewPoseOf(ownCamera());
+  h.select = [this](nodes::NodeId id) { selectNode(id); };
+  h.commit = [this] {
+    world_.push(reg_, assets_, tree_);
+    commitEdit();
+  };
+  h.status = [this](const std::string& text) { setStatus(text); };
+  h.setView = [this](const sandbox_modules::ViewPose& v) {
+    releaseSceneCamera();
+    setView2D(false);
+    camera_ = cameraFromPose(v, camera_);
+    viewTurn_.t = 1.0f;  // (not in the middle of turning to an axis view)
+    beforeAxes_.reset();
+    orthoFromAxes_ = false;
+  };
+  h.focusPanel = [this](const char* id) {
+    if (std::strcmp(id, sandbox_modules::kSequencerWindowId) == 0) showSequencer_ = true;
+    focusPanel(id);
+  };
+  return h;
+}
+
+void Editor::nodePathChanged(const std::string& before, const nodes::Node& node) {
+  const std::string after = node.path();
+  if (before != after && sandbox_modules::nodePathChanged(tree_, before, after))
+    setStatus("シーケンスのトラックを、新しい名前（" + after + "）に付け替えました");
+}
+
+void Editor::drawSequencerOverlays(bool ja) {
+  const ImVec4 view = gameViewRect();
+  // the fade of a cutscene: black over the game (in play), or over the view for the moment the timeline shows
+  const float fade = sandbox_modules::sequencerFade(tree_, mode_ == Mode::Play);
+  if (fade > 0.002f)
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2{view.x, view.y}, ImVec2{view.x + view.z, view.y + view.w},
+                                                  IM_COL32(0, 0, 0, static_cast<int>(std::clamp(fade, 0.0f, 1.0f) * 255.0f)));
+  if (mode_ != Mode::Edit) return;
+  // cameras as outlines of what they see (not while the view is one of them)
+  if (!view2D_ && show_.markers && view.w > 1.0f) drawDebugLines(sandbox_modules::sequencerLines(tree_, selNode_, view.z / view.w), false);
+  // a note while the view shows a moment of a sequence, or a camera's picture: this is not what is saved
+  const std::string shown = sandbox_modules::sequencerShownText(tree_);
+  if (shown.empty()) return;
+  const ui::Palette& p = ui::palette();
+  ImGui::SetNextWindowPos(ImVec2{view.x + view.z * 0.5f, view.y + 44.0f}, ImGuiCond_Always, ImVec2{0.5f, 0.0f});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{8.0f, 4.0f});
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{8.0f, 2.0f});
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::withAlpha(p.background, 0.9f));
+  ImGui::PushStyleColor(ImGuiCol_Border, ui::withAlpha(p.accentRed, 0.8f));
+  if (ImGui::Begin("###sequenceshown", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                       ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove)) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(p.accentRed, "%s", shown.c_str());
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "置いた状態に戻す", "Back to as placed"))) {
+      if (sandbox_modules::sequencerEndPreview(tree_)) world_.push(reg_, assets_, tree_);
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", T(ja, "保存されるのは、いつも置いたときの状態です（いま見えている瞬間ではありません）", "What is saved is always the scene as placed"));
+  }
+  ImGui::End();
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(2);
+}
+
+void Editor::drawDebugLines(const std::vector<sandbox_modules::DebugLine>& lines, bool in2D) {
   if (lines.empty()) return;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
   const ImVec4 view = gameViewRect();
@@ -1057,6 +1222,7 @@ void Editor::drawCollisionDebug() {
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
+  drawSequencerOverlays(ja);  // (the fade goes under the editor's own marks)
   drawCollisionDebug();
   if (mode_ == Mode::Edit && !view2D_ && show_.markers) drawNodeMarkers();
   if (!view2D_) drawSelectedGizmo();
@@ -1076,6 +1242,8 @@ void Editor::drawUi() {
       if (focusPanel_ && focusDelay_ == 0 && std::strcmp(focusPanel_, id) == 0 && mode_ == Mode::Edit) {
         ImGui::SetNextWindowFocus();
         focusPanel_ = nullptr;
+        // the timeline is asked for: give it room for a few tracks
+        if (std::strcmp(id, sandbox_modules::kSequencerWindowId) == 0) growDockAreaOf(id, 12.0f * ImGui::GetFrameHeight());
       }
     };
     focus("###tools");
@@ -1087,6 +1255,13 @@ void Editor::drawUi() {
       if (showFast_) fast_->draw(ja, &showFast_);
       focus("###details");
       if (showDetails_) drawNodeInspector(ja);
+      if (sandbox_modules::hasSequencer()) {  // the timeline of cutscenes (a tab next to the content browser)
+        focus(sandbox_modules::kSequencerWindowId);
+        if (showSequencer_) {
+          sandbox_modules::EditorHost host = moduleHost(ja);
+          sandbox_modules::sequencerPanel(host, &showSequencer_);
+        }
+      }
       focus("###content");
       if (showContent_) drawContentBrowser(ja);
       focus(FileSystemPanel::kWindowId);
@@ -1157,7 +1332,8 @@ void Editor::buildDefaultDocking() {
     for (const char* w : {"###outliner", FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("###details", rightBottom);
     ImGui::DockBuilderDockWindow("###tools", left);
-    for (const char* w : {"###content", Console::kWindowId, FileSystemPanel::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+    for (const char* w : {"###content", Console::kWindowId, FileSystemPanel::kWindowId, sandbox_modules::kSequencerWindowId})
+      ImGui::DockBuilderDockWindow(w, bottom);
     if (ImGuiDockNode* rt = ImGui::DockBuilderGetNode(rightTop)) rt->SelectedTabId = ImHashStr("###outliner");
   } else {
     // Godot-like: scene tree on the left (files below it), inspector on the right, the rest at the bottom
@@ -1170,7 +1346,7 @@ void Editor::buildDefaultDocking() {
     for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
     ImGui::DockBuilderDockWindow("###details", right);
     if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
-    for (const char* w : {"###content", Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+    for (const char* w : {"###content", Console::kWindowId, sandbox_modules::kSequencerWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
   }
   ImGui::DockBuilderFinish(root);
   if (!focusPanel_) focusPanel_ = "###outliner";  // the scene tree in front at start

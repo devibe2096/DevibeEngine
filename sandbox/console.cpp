@@ -98,7 +98,7 @@ constexpr const char* kHelp =
     "  undo / redo\n"
     "  new [2d] / open ファイル / save [ファイル]   （new 2d は空の 2D シーン。ファイルはプロジェクトのフォルダーから見た場所でもよい）\n"
     "  layout godot / layout unreal   パネルの並び\n"
-    "  panel 名前                 タブを前に出す（tools outliner fastscene details content filesystem console）\n"
+    "  panel 名前                 タブを前に出す（tools outliner fastscene details content filesystem console sequencer）\n"
     "  play / edit                プレイモード / 編集モード\n"
     "  frames N                   ゲームを N フレーム進める（コマンドから使うとき）\n"
     "  screenshot ファイル        いまの画面を PNG で保存\n"
@@ -111,7 +111,7 @@ constexpr const char* kHelp =
     "  node パス                  ノードを選ぶ\n"
     "  set パス プロパティ 値     プロパティを変える（例: set Cube position 1 0 2）\n"
     "  get パス プロパティ        プロパティを見る\n"
-    "  reparent パス 親 / remove パス   親を変える / 消す\n"
+    "  reparent パス 親 / rename パス 名前 / remove パス   親を変える / 名前を変える / 消す\n"
     "  expect nodes N / expect prop パス プロパティ 値   （テスト用）\n"
     "  view 2d / view 3d          2D ビュー（2D と UI）/ 3D ビューにする\n"
     "  rect パス                  UI の部品の四角（画面 1280x720 での位置と大きさ）\n"
@@ -127,6 +127,14 @@ constexpr const char* kHelp =
     "  effect 名前 [親] [2d]      出来合いのパーティクル（Fountain Fire Smoke Sparks Rain Snow Magic Explosion Fireflies）\n"
     "  particles パス / particles restart パス / particles check   エミッターの粒の数 / 出し直す / GPU の計算の確かめ\n"
     "  expect particles パス 最小 [最大]   （テスト用）\n"
+    "  seq                        シーケンス（カットシーン）の一覧。seq info シーケンス で中身\n"
+    "  seq key シーケンス ノード プロパティ 時間 [値...] [constant|linear|cubic]   キーを打つ（値を省くと今の値）\n"
+    "  seq track / delkey / deltrack / clear   トラックを足す / キーを消す / トラックを消す / 空にする\n"
+    "  seq cut シーケンス 時間 カメラ|game [ブレンド秒] / seq trigger シーケンス 時間 ノード / seq fade シーケンス 時間 値\n"
+    "  seq show シーケンス 時間 / seq hide      編集中: その瞬間をビューに出す / 置いた状態に戻す\n"
+    "  seq play シーケンス [時間] / seq stop [シーケンス]   再生（プレイ中はゲームで、編集中はプレビュー）/ 止める\n"
+    "  seq autokey on|off / seq look on|off / seq loop on|off / seq camera [名前]   自動キー / カメラカットの絵で見る / くり返す / 今の視点でカメラを作る\n"
+    "  expect seq シーケンス playing|stopped|time 最小 最大|tracks N|keys ノード プロパティ N / expect fade 最小 最大 / expect view X Y Z 距離   （テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 
@@ -287,14 +295,15 @@ bool Console::runOne(const std::vector<std::string>& a) {
     return true;
   }
   if (c == "panel") {
-    static const char* const kPanels[] = {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console"};
+    static const char* const kPanels[] = {"###tools",   "###outliner",   "###fastscene", "###details",
+                                          "###content", "###filesystem", "###console",   "###sequencer"};
     for (const char* id : kPanels) {
       if (a.size() >= 2 && a[1] == id + 3) {
         ed_.focusPanel(id);
         return true;
       }
     }
-    return fail("使い方: panel tools / outliner / fastscene / details / content / filesystem / console");
+    return fail("使い方: panel tools / outliner / fastscene / details / content / filesystem / console / sequencer");
   }
   if (c == "open") {
     if (a.size() < 2) return fail("使い方: open ファイル");

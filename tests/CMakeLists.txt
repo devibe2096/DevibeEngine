@@ -134,6 +134,7 @@ endfunction()
 
 devibe_module_test(collision)
 devibe_module_test(particles)
+devibe_module_test(sequencer)
 
 # Particle effects (particles module): the GPU's simulation step gives the same particles as the CPU
 # reference; ready-made effects come alive in the editor's preview and in play; a one-shot effect ends;
@@ -143,6 +144,18 @@ if(DEVIBE_MODULE_PARTICLES)
            COMMAND DevibeSandbox --new --run
                    "modules; particles check; effect Fountain; set Scene/Fountain position 2 0 2; frames 60; expect particles Scene/Fountain/Emitter 200; particles Scene/Fountain/Emitter; effect Fire; frames 30; expect particles Scene/Fire/Flames 50; expect particles Scene/Fire/Smoke 3; add ParticleSystem3D Scene Plain; expect nodes 53; frames 20; expect particles Scene/Plain/Emitter 30; set Scene/Plain/Emitter template 6; frames 20; expect particles Scene/Plain/Emitter 20; set Scene/Plain/Emitter spawn_rate 0; frames 600; expect particles Scene/Plain/Emitter 0 0; save ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; play; frames 5; expect particles Scene/Fountain/Emitter 1 60; frames 60; expect particles Scene/Fountain/Emitter 200; effect Explosion; frames 3; expect particles Scene/Explosion/Flash 400; frames 240; expect particles Scene/Explosion/Flash 0 0; particles restart Scene/Explosion; frames 3; expect particles Scene/Explosion/Flash 400; edit; expect nodes 53; new 2d; effect Snow Scene 2d; frames 30; expect particles Scene/Snow/Flakes 100; play; frames 20; expect particles Scene/Snow/Flakes 100; edit; new; open ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; expect prop Scene/Fire/Smoke sprite 3; frames 30; expect particles Scene/Fire/Flames 50")
   set_tests_properties(sandbox_particles PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()
+
+# Cutscenes (sequencer module): a door lifted by keys, a camera cut, a fade, a trigger that starts an
+# effect. While editing: a moment is shown in the scene, saving keeps the scene as placed, "auto key"
+# turns a change into a key, undo takes it back, a renamed node keeps its track. In play: the
+# sequence runs by itself, the camera of the cut shows the picture, the trigger starts the effect,
+# walking into a shape starts a second sequence. Then save / open.
+if(DEVIBE_MODULE_SEQUENCER AND DEVIBE_MODULE_COLLISION AND DEVIBE_MODULE_PARTICLES)
+  add_test(NAME sandbox_sequencer
+           COMMAND DevibeSandbox --new --run
+                   "modules; add MeshInstance3D Scene Door; set Scene/Door position 3 0 3; add Sequence Scene Intro; set Scene/Intro duration 2; seq key Scene/Intro Scene/Door position 0 3 0 3 linear; seq key Scene/Intro Scene/Door position 1 3 2 3 linear; expect seq Scene/Intro tracks 1; expect seq Scene/Intro keys Scene/Door position 2; add Camera3D Scene Cam; set Scene/Cam position 0 5 10; seq cut Scene/Intro 0 Scene/Cam; seq cut Scene/Intro 1.5 game; seq fade Scene/Intro 0 1; seq fade Scene/Intro 0.5 0; effect Explosion; set Scene/Explosion autoplay false; seq trigger Scene/Intro 0.5 Scene/Explosion; seq info Scene/Intro; panel sequencer; seq show Scene/Intro 0.5; expect prop Scene/Door position 3 1 3; expect fade 0 0.01; seq show Scene/Intro 0.25; expect fade 0.49 0.51; seq look on; frames 2; expect view 0 5 10 0.05; seq look off; frames 2; seq select key 0 1; frames 2; seq select cut 0; frames 2; seq select trigger 0; frames 2; seq select fade 1; frames 2; seq select none; save ${CMAKE_CURRENT_BINARY_DIR}/sequencer_test.scene.json; seq autokey on; seq show Scene/Intro 0.75; set Scene/Door position 3 5 3; expect seq Scene/Intro keys Scene/Door position 3; seq show Scene/Intro 0.75; expect prop Scene/Door position 3 5 3; undo; expect seq Scene/Intro keys Scene/Door position 2; expect prop Scene/Door position 3 1.5 3; seq autokey off; rename Scene/Door Gate; seq show Scene/Intro 1; expect prop Scene/Gate position 3 2 3; seq hide; expect prop Scene/Gate position 3 0 3; set Scene/Intro autoplay true; add BoxCollision3D Scene Zone; set Scene/Zone position 0 1 4; set Scene/Zone box_extent 1 1 1; set Scene/Zone collision_preset Trigger; add Sequence Scene Ending; set Scene/Ending duration 1; set Scene/Ending play_on_overlap Scene/Zone; play; frames 16; expect fade 0.49 0.51; frames 15; expect seq Scene/Intro playing; expect seq Scene/Intro time 0.49 0.51; expect prop Scene/Gate position 3 1 3; expect view 0 5 10 0.05; expect seq Scene/Ending stopped; frames 3; expect particles Scene/Explosion/Flash 400; player 0 0 4; frames 3; expect seq Scene/Ending playing; frames 54; expect prop Scene/Gate position 3 2 3; frames 45; expect seq Scene/Intro stopped; expect seq Scene/Ending stopped; edit; expect prop Scene/Gate position 3 0 3; new; open ${CMAKE_CURRENT_BINARY_DIR}/sequencer_test.scene.json; expect prop Scene/Door position 3 0 3; expect seq Scene/Intro keys Scene/Door position 2; seq show Scene/Intro 1; expect prop Scene/Door position 3 2 3")
+  set_tests_properties(sandbox_sequencer PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
 
 # Collision in the editor and in play (collision module): an invisible wall blocks the Camera channel

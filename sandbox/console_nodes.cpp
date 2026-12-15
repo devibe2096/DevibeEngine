@@ -9,6 +9,7 @@
 //   remove パス                   delete a node with its children
 //   expect nodes N               fails when the tree does not have N nodes (tests)
 //   expect prop パス プロパティ 値  fails when the value differs (tests)
+//   rename パス 新しい名前         rename a node (sequences that move it follow)
 
 #include <cmath>
 #include <cstdlib>
@@ -170,10 +171,23 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     nodes::Node* p = nodeAt(a[2]);
     if (!n || !p) return fail("見つかりません");
     const glm::mat4 world = nodes::globalTransform3D(*n);
+    const std::string before = n->path();
     if (!ed.tree_.reparent(n->id(), p->id())) return fail("そこへは動かせません（自分の子の下など）");
     if (n->family() == nodes::Family::Spatial3D) nodes::setGlobalTransform3D(*n, world);
+    ed.nodePathChanged(before, *n);
     finish();
     print("動かしました: " + n->path());
+    return true;
+  }
+  if (c == "rename") {
+    if (a.size() < 3) return fail("使い方: rename パス 新しい名前");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    const std::string before = n->path();
+    if (!ed.tree_.rename(n->id(), a[2])) return fail("その名前にはできません");
+    ed.nodePathChanged(before, *n);
+    finish();
+    print("名前を変えました: " + n->path());
     return true;
   }
   if (c == "remove") {
@@ -444,6 +458,37 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     if (sandbox_modules::audioPlaying(n->id()) != want)
       return fail(n->path() + (want ? " は鳴っていません" : " が鳴っています"));
     print(std::string("OK: ") + n->path() + (want ? " は鳴っている" : " は鳴っていない"));
+    return true;
+  }
+  // ---- sequencer (docs/sequencer.md): seq ... / expect seq ...
+  if (c == "seq" || (c == "expect" && a.size() >= 2 && a[1] == "seq")) {
+    sandbox_modules::EditorHost host = ed.moduleHost(true);
+    const sandbox_modules::ConsoleResult r = sandbox_modules::sequencerConsole(ed.tree_, a, ed.mode() == Mode::Play, host.view);
+    for (std::size_t i = 0; i < r.lines.size(); ++i) print(r.lines[i], !r.ok && i + 1 == r.lines.size() ? 2 : 0);
+    if (r.edited && ed.mode() == Mode::Edit) finish();  // one undo step
+    else if (r.edited || r.moved) ed.world_.push(ed.reg_, ed.assets_, ed.tree_);
+    ed.applySceneCamera();  // "look through the cameras" shows at once
+    return r.ok;
+  }
+  // expect fade 最小 最大: how black a cutscene makes the picture now (0 clear .. 1 black)
+  if (c == "expect" && a.size() >= 4 && a[1] == "fade") {
+    const float lo = std::strtof(a[2].c_str(), nullptr), hi = std::strtof(a[3].c_str(), nullptr);
+    const float fade = sandbox_modules::sequencerFade(ed.tree_, ed.mode() == Mode::Play);
+    std::ostringstream text;
+    text << fade;
+    if (fade < lo - 1e-4f || fade > hi + 1e-4f) return fail("フェードは " + text.str() + "（期待 " + a[2] + " 〜 " + a[3] + "）");
+    print("OK: フェードは " + text.str());
+    return true;
+  }
+  // expect view X Y Z 距離: the eye of the camera that shows the picture is within that distance of the point
+  if (c == "expect" && a.size() >= 6 && a[1] == "view") {
+    const glm::vec3 want{std::strtof(a[2].c_str(), nullptr), std::strtof(a[3].c_str(), nullptr), std::strtof(a[4].c_str(), nullptr)};
+    const float radius = std::strtof(a[5].c_str(), nullptr);
+    const glm::vec3 eye = ed.camera_.position();
+    std::ostringstream where;
+    where << eye.x << " " << eye.y << " " << eye.z;
+    if (glm::distance(eye, want) > radius) return fail("カメラは " + where.str() + " にあります（期待 " + a[2] + " " + a[3] + " " + a[4] + " から " + a[5] + " 以内）");
+    print("OK: カメラは " + where.str());
     return true;
   }
   handled = false;

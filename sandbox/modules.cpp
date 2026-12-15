@@ -27,6 +27,15 @@
 
 #include "devibe/particles/particles.h"
 #endif
+#if DEVIBE_MODULE_SEQUENCER
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <utility>
+
+#include "devibe/nodes/transform.h"
+#include "devibe/sequencer/sequencer.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -36,6 +45,9 @@ void registerAll() {
 #endif
 #if DEVIBE_MODULE_PARTICLES
   devibe::particles::registerModule();
+#endif
+#if DEVIBE_MODULE_SEQUENCER
+  devibe::sequencer::registerModule();
 #endif
 #if DEVIBE_MODULE_2D
   devibe::d2::registerModule();
@@ -71,14 +83,18 @@ std::vector<std::string> enabledNames() {
 #if DEVIBE_MODULE_PARTICLES
   out.emplace_back("particles");
 #endif
+#if DEVIBE_MODULE_SEQUENCER
+  out.emplace_back("sequencer");
+#endif
   return out;
 }
 
 glm::mat3 camera2D([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] glm::vec2 viewport) {
 #if DEVIBE_MODULE_2D
-  return devibe::d2::cameraTransform(tree, viewport);
+  // the scene's 2D camera - unless a playing sequence's camera cut chooses another one
+  return sequencerCamera2D(tree, devibe::d2::cameraTransform(tree, viewport), viewport);
 #else
-  return glm::mat3{1.0f};
+  return sequencerCamera2D(tree, glm::mat3{1.0f}, viewport);
 #endif
 }
 
@@ -137,6 +153,14 @@ std::vector<std::string> animStep([[maybe_unused]] devibe::nodes::SceneTree& tre
 void animStop() {
 #if DEVIBE_MODULE_ANIMATION
   animator().stop();
+#endif
+}
+
+bool animPlay([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId id) {
+#if DEVIBE_MODULE_ANIMATION
+  return animator().play(tree, id);
+#else
+  return false;
 #endif
 }
 
@@ -209,6 +233,12 @@ std::vector<std::string>& eventLog() {
   static std::vector<std::string> log;
   return log;
 }
+// Pairs of nodes whose shapes began to overlap, until the sequencer has looked at them
+// (a sequence can start when something enters a shape).
+std::vector<std::pair<devibe::nodes::NodeId, devibe::nodes::NodeId>>& newOverlaps() {
+  static std::vector<std::pair<devibe::nodes::NodeId, devibe::nodes::NodeId>> pairs;
+  return pairs;
+}
 }  // namespace
 #endif
 
@@ -232,6 +262,7 @@ void collisionReset() {
 #if DEVIBE_MODULE_COLLISION
   sceneCollision().clear();
   eventLog().clear();
+  newOverlaps().clear();
 #endif
 }
 
@@ -263,6 +294,7 @@ std::vector<std::string> collisionStep() {
   for (const auto& e : events) {
     out.push_back(devibe::collision::eventText(e));
     eventLog().push_back(out.back());
+    if (e.type == devibe::collision::Event::Type::BeginOverlap && newOverlaps().size() < 4096) newOverlaps().emplace_back(e.nodeA, e.nodeB);
   }
 #endif
   return out;
@@ -462,7 +494,25 @@ devibe::nodes::Node* createEffect([[maybe_unused]] devibe::nodes::SceneTree& tre
 #endif
 }
 
-void nodeCreated([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::Node& node) {
+const char* panelForNode([[maybe_unused]] const devibe::nodes::Node& node) {
+#if DEVIBE_MODULE_SEQUENCER
+  if (devibe::sequencer::isSequence(node)) return kSequencerWindowId;
+#endif
+  return nullptr;
+}
+
+void nodeCreated([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] const ViewPose* view) {
+#if DEVIBE_MODULE_SEQUENCER
+  // a new camera shows what the 3D view shows now (then it is moved like any node)
+  if (view && devibe::sequencer::isCamera3D(node)) {
+    devibe::sequencer::CameraPose pose;
+    pose.position = view->position;
+    pose.forward = view->forward;
+    pose.fovDegrees = std::clamp(view->fovDeg, 5.0f, 120.0f);
+    pose.focusDistance = std::clamp(view->focusDistance, 0.1f, 300.0f);
+    devibe::sequencer::setPose(node, pose);
+  }
+#endif
 #if DEVIBE_MODULE_PARTICLES
   // a bare particle system would show nothing: give it a first emitter (the default: a small fountain)
   if (devibe::particles::isSystem(node)) {
@@ -473,15 +523,367 @@ void nodeCreated([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused
 #endif
 }
 
+bool nodePathChanged([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const std::string& before,
+                     [[maybe_unused]] const std::string& after) {
+#if DEVIBE_MODULE_SEQUENCER
+  if (before != after) return devibe::sequencer::retargetAll(tree, before, after) > 0;
+#endif
+  return false;
+}
+
+// ---------------------------------------------------------------- sequencer
+
+#if DEVIBE_MODULE_SEQUENCER
+namespace {
+namespace sq = devibe::sequencer;
+
+sq::Player& sequencePlayer() {
+  static sq::Player p;
+  return p;
+}
+
+sq::CameraPose toPose(const ViewPose& v) { return {v.position, v.forward, v.fovDeg, v.focusDistance}; }
+ViewPose toView(const sq::CameraPose& p) { return {p.position, p.forward, p.fovDegrees, p.focusDistance}; }
+
+// What a camera state asks for, as one pose: a camera, or a place on the glide between two.
+// A cut to "no camera" means the game's / the editor's own one (`own`). Empty: just use `own`.
+std::optional<ViewPose> poseOfState(const devibe::nodes::SceneTree& tree, const sq::CameraState& s, const ViewPose& own) {
+  if (!s.active) return std::nullopt;
+  auto poseOfCamera = [&](devibe::nodes::NodeId id) -> std::optional<sq::CameraPose> {
+    const devibe::nodes::Node* n = tree.find(id);
+    if (n && sq::isCamera3D(*n)) return sq::poseOf(*n);
+    return std::nullopt;
+  };
+  const std::optional<sq::CameraPose> to = poseOfCamera(s.camera);
+  if (s.blend >= 1.0f) return to ? std::optional<ViewPose>(toView(*to)) : std::nullopt;
+  const std::optional<sq::CameraPose> from = poseOfCamera(s.previous);
+  if (!to && !from) return std::nullopt;
+  return toView(sq::mixPoses(from ? *from : toPose(own), to ? *to : toPose(own), s.blend));
+}
+}  // namespace
+
+bool detail::setOff(devibe::nodes::SceneTree& tree, devibe::nodes::Node& target, bool play) {
+  // an effect starts again (named by one of its emitters: the whole system) - this shows while editing too
+  const devibe::nodes::Node* system = &target;
+#if DEVIBE_MODULE_PARTICLES
+  if (devibe::particles::isEmitter(target) && target.parent()) system = target.parent();
+#endif
+  if (particlesRestart(tree, system->id())) return true;
+  if (!play) return false;  // sounds, tweens, timers and other sequences only run in the game
+  if (sq::isSequence(target)) return sequencePlayer().play(tree, target.id());
+  return audioPlay(tree, target.id()) || animPlay(tree, target.id());
+}
+#endif
+
+void sequencerStart([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  sequencePlayer().start(tree);
+#endif
+}
+
+std::vector<std::string> sequencerStep([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt, bool& changed) {
+  changed = false;
+  std::vector<std::string> out;
+#if DEVIBE_MODULE_SEQUENCER
+  sq::Player& player = sequencePlayer();
+#if DEVIBE_MODULE_COLLISION
+  // something entered a shape since the last step: the sequences waiting for that shape start
+  for (const auto& [a, b] : newOverlaps()) player.overlapBegan(tree, a, b);
+  newOverlaps().clear();
+#endif
+  for (const sq::PlayerEvent& e : player.step(tree, dt)) {
+    out.push_back(sq::eventText(e));
+    if (e.kind != sq::PlayerEvent::Kind::Trigger) continue;
+    devibe::nodes::Node* target = tree.find(e.target);
+    if (!target) out.back() += "（そのノードが見つかりません）";
+    else if (!detail::setOff(tree, *target, true)) out.back() += "（きっかけで動く種類のノードではありません）";
+  }
+  changed = !player.changed().empty();
+#endif
+  return out;
+}
+
+void sequencerStop() {
+#if DEVIBE_MODULE_SEQUENCER
+  sequencePlayer().clear();
+#endif
+}
+
+bool sequencerPlay([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId sequence, [[maybe_unused]] float fromTime) {
+#if DEVIBE_MODULE_SEQUENCER
+  return sequencePlayer().play(tree, sequence, fromTime);
+#else
+  return false;
+#endif
+}
+
+bool sequencerStopOne([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId sequence) {
+#if DEVIBE_MODULE_SEQUENCER
+  if (!sequencePlayer().playing(sequence)) return false;
+  sequencePlayer().stop(tree, sequence);
+  return true;
+#else
+  return false;
+#endif
+}
+
+float sequencerTime([[maybe_unused]] devibe::nodes::NodeId sequence) {
+#if DEVIBE_MODULE_SEQUENCER
+  return sequencePlayer().time(sequence);
+#else
+  return -1.0f;
+#endif
+}
+
+bool sequencerBlocksInput([[maybe_unused]] const devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  return sequencePlayer().blocksInput(tree);
+#else
+  return false;
+#endif
+}
+
+float sequencerFade([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] bool play) {
+#if DEVIBE_MODULE_SEQUENCER
+  if (play) return sequencePlayer().fade();
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  const devibe::nodes::Node* seq = e.showing ? e.node(tree) : nullptr;
+  return seq ? sq::fadeAt(e.data(*seq), e.time) : 0.0f;
+#else
+  return 0.0f;
+#endif
+}
+
+std::optional<ViewPose> sequencerCamera([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] const ViewPose& own,
+                                        [[maybe_unused]] bool play) {
+#if DEVIBE_MODULE_SEQUENCER
+  if (play) {
+    if (auto pose = poseOfState(tree, sequencePlayer().camera(tree), own)) return pose;
+    if (const devibe::nodes::Node* current = tree.find(sq::currentCamera3D(tree))) return toView(sq::poseOf(*current));
+    return std::nullopt;
+  }
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  // a camera the view is locked to ("look through this camera") comes before the timeline's cuts
+  if (e.pilot != devibe::nodes::kNoNode) {
+    const devibe::nodes::Node* cam = tree.find(e.pilot);
+    if (cam && sq::isCamera3D(*cam)) return toView(sq::poseOf(*cam));
+    e.pilot = devibe::nodes::kNoNode;  // it is gone
+  }
+  const devibe::nodes::Node* seq = e.showing && e.throughCamera ? e.node(tree) : nullptr;
+  if (seq) return poseOfState(tree, sq::cameraAt(e.data(*seq), tree, e.time), own);
+#endif
+  return std::nullopt;
+}
+
+glm::mat3 sequencerCamera2D([[maybe_unused]] const devibe::nodes::SceneTree& tree, const glm::mat3& own, [[maybe_unused]] glm::vec2 viewport) {
+#if DEVIBE_MODULE_SEQUENCER
+  const sq::CameraState s = sequencePlayer().camera(tree);
+  if (!s.active) return own;
+  auto poseOfCamera = [&](devibe::nodes::NodeId id) -> std::optional<sq::CameraPose2D> {
+    const devibe::nodes::Node* n = tree.find(id);
+    if (n && sq::isCamera2D(*n)) return sq::pose2DOf(*n);
+    return std::nullopt;
+  };
+  const std::optional<sq::CameraPose2D> to = poseOfCamera(s.camera);
+  if (s.blend >= 1.0f) return to ? sq::canvasTransform(*to, viewport) : own;
+  const std::optional<sq::CameraPose2D> from = poseOfCamera(s.previous);
+  if (!to && !from) return own;
+  // the usual camera as a pose: the canvas point it puts in the middle of the screen, and its zoom
+  sq::CameraPose2D usual;
+  usual.position = glm::vec2(glm::inverse(own) * glm::vec3(viewport * 0.5f, 1.0f));
+  usual.zoom = {glm::length(glm::vec2(own[0])), glm::length(glm::vec2(own[1]))};
+  return sq::canvasTransform(sq::mixPoses(from ? *from : usual, to ? *to : usual, s.blend), viewport);
+#else
+  return own;
+#endif
+}
+
+bool sequencerSuspend([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  if (!e.preview.active() || e.preview.suspended()) return false;
+  e.preview.suspend(tree);
+  return !e.preview.changed().empty();
+#else
+  return false;
+#endif
+}
+
+bool sequencerResume([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  if (!e.preview.active() || !e.preview.suspended()) return false;
+  if (!e.showing || !e.node(tree)) {  // the sequence went away meanwhile (deleted, undone): nothing to show
+    e.hide(tree);
+    return false;
+  }
+  e.preview.resume(tree);
+  return true;
+#else
+  return false;
+#endif
+}
+
+std::string sequencerBeforeCommit([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  if (!e.preview.active() || e.preview.suspended()) return {};
+  if (e.autoKey) {
+    const int keys = e.preview.keyChanges(tree, true);
+    if (keys > 0) return "キーを打ちました（自動キー: " + std::to_string(keys) + " 個）";
+  } else if (e.preview.keyChanges(tree, false) > 0) {
+    return "動かした値はまだキーになっていません（タイムラインの「キー」で打てます。時間を動かすと元に戻ります）";
+  }
+#endif
+  return {};
+}
+
+void sequencerTreeReplaced() {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::sequencerEdit().preview.treeReplaced();
+#endif
+}
+
+bool sequencerEndPreview([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] bool otherScene) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  const bool moved = e.hide(tree);
+  e.pilot = devibe::nodes::kNoNode;
+  if (otherScene) {
+    e.sequence = devibe::nodes::kNoNode;
+    e.time = 0.0f;
+  }
+  return moved;
+#else
+  return false;
+#endif
+}
+
+bool sequencerEditUpdate([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  devibe::nodes::Node* seq = e.node(tree);
+  if (!seq || !e.showing) return e.hide(tree);
+  if (e.preview.suspended()) return false;
+  const float duration = std::max(0.01f, seq->getFloat("duration"));
+  if (e.playing) {
+    const float before = e.time;
+    e.time += std::max(0.0f, dt) * seq->getFloat("speed");
+    bool wrapped = false;
+    if (e.time >= duration) {
+      if (e.loop) {
+        e.time = std::fmod(e.time, duration);
+        wrapped = true;
+      } else {
+        e.time = duration;
+        e.playing = false;
+      }
+    }
+    // effects the playhead passes start again, so a cutscene's effects can be seen while editing
+    for (const sq::Trigger& t : e.data(*seq).triggers) {
+      const bool passed = wrapped ? (t.time > before || t.time <= e.time) : (t.time > before && t.time <= e.time);
+      if (!passed) continue;
+      if (devibe::nodes::Node* target = tree.findByPath(t.target); target && !t.target.empty()) detail::setOff(tree, *target, false);
+    }
+    e.refresh = true;
+  }
+  e.time = std::clamp(e.time, 0.0f, duration);
+  if (!e.refresh && e.preview.active() && e.preview.sequence() == e.sequence && e.preview.time() == e.time) return false;
+  e.refresh = false;
+  e.preview.show(tree, e.sequence, e.time);
+  return !e.preview.changed().empty();
+#else
+  return false;
+#endif
+}
+
+std::string sequencerShownText([[maybe_unused]] const devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::SequencerEdit& e = detail::sequencerEdit();
+  std::string out;
+  if (const devibe::nodes::Node* cam = tree.find(e.pilot); cam && sq::isCamera3D(*cam)) out = "カメラ「" + cam->name() + "」の絵を表示中";
+  if (const devibe::nodes::Node* seq = e.showing ? e.node(tree) : nullptr) {
+    char text[200];
+    std::snprintf(text, sizeof(text), "シーケンス「%s」の %.2f 秒を表示中", seq->name().c_str(), static_cast<double>(e.time));
+    out += (out.empty() ? "" : " ・ ") + std::string(text);
+    if (e.throughCamera && e.pilot == devibe::nodes::kNoNode) out += "（カメラカットの絵）";
+  }
+  return out;
+#else
+  return {};
+#endif
+}
+
+std::vector<DebugLine> sequencerLines([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId selected,
+                                      [[maybe_unused]] float aspect) {
+  std::vector<DebugLine> out;
+#if DEVIBE_MODULE_SEQUENCER
+  for (const devibe::nodes::Node* n : tree.all()) {
+    if (!sq::isCamera3D(*n) || !devibe::nodes::isVisibleInTree(*n)) continue;
+    const bool isSelected = n->id() == selected;
+    const sq::CameraPose p = sq::poseOf(*n);
+    // the picture's right and up (the view keeps the horizon level)
+    glm::vec3 right = glm::cross(p.forward, glm::vec3{0.0f, 1.0f, 0.0f});
+    right = glm::dot(right, right) < 1e-8f ? glm::vec3{1.0f, 0.0f, 0.0f} : glm::normalize(right);
+    const glm::vec3 up = glm::cross(right, p.forward);
+    // the selected camera shows its view out to what it looks at; the others a small pyramid
+    const float depth = isSelected ? std::clamp(p.focusDistance, 0.6f, 6.0f) : 0.7f;
+    const float h = std::tan(glm::radians(std::clamp(p.fovDegrees, 1.0f, 170.0f)) * 0.5f) * depth, w = h * std::max(0.1f, aspect);
+    const glm::vec3 c = p.position + p.forward * depth;
+    const glm::vec3 corner[4] = {c - right * w - up * h, c + right * w - up * h, c + right * w + up * h, c - right * w + up * h};
+    const glm::vec4 color = isSelected ? glm::vec4{1.0f, 0.86f, 0.1f, 1.0f} : glm::vec4{1.0f, 0.45f, 0.61f, 0.9f};
+    for (int i = 0; i < 4; ++i) {
+      out.push_back({p.position, corner[i], color});
+      out.push_back({corner[i], corner[(i + 1) % 4], color});
+    }
+    const glm::vec3 roof = c + up * (h * 1.4f);  // a small roof says which side is up
+    out.push_back({corner[3], roof, color});
+    out.push_back({roof, corner[2], color});
+  }
+#endif
+  return out;
+}
+
+ConsoleResult sequencerConsole([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const std::vector<std::string>& a,
+                               [[maybe_unused]] bool play, [[maybe_unused]] const ViewPose& view) {
+#if DEVIBE_MODULE_SEQUENCER
+  return detail::sequencerConsole(tree, a, play, view);
+#else
+  ConsoleResult r;
+  r.ok = false;
+  r.lines.emplace_back("sequencer モジュールが入っていません");
+  return r;
+#endif
+}
+
+bool hasSequencer() {
+#if DEVIBE_MODULE_SEQUENCER
+  return true;
+#else
+  return false;
+#endif
+}
+
+void sequencerPanel([[maybe_unused]] EditorHost& host, bool* open) {
+#if DEVIBE_MODULE_SEQUENCER
+  detail::sequencerPanel(host, open);
+#else
+  if (open) *open = false;
+#endif
+}
+
 // ---------------------------------------------------------------- editor screens of the modules
 
-bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] bool ja) {
+bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] EditorHost& host) {
   bool done = false;
+#if DEVIBE_MODULE_SEQUENCER
+  done |= detail::sequencerInspector(node, host);
+#endif
 #if DEVIBE_MODULE_PARTICLES
-  done |= detail::particlesInspector(node, tree, ja);
+  done |= detail::particlesInspector(node, *host.tree, host.ja);
 #endif
 #if DEVIBE_MODULE_COLLISION
-  done |= detail::collisionInspector(node, ja);
+  done |= detail::collisionInspector(node, host.ja);
 #endif
   return done;
 }

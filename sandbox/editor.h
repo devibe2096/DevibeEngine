@@ -37,6 +37,11 @@ class Renderer;
 namespace devibe::ui {
 class ImGuiLayer;
 }
+namespace sandbox_modules {
+struct DebugLine;
+struct EditorHost;
+struct ViewPose;
+}  // namespace sandbox_modules
 
 namespace devibe::app {
 
@@ -150,7 +155,23 @@ class Editor {
   bool showTools_ = true, showOutliner_ = true, showDetails_ = true;
   bool showCollisionSettings_ = false;  // Project settings > Collision
   void drawCollisionDebug();            // collision shapes as lines over the view (Show > Collision, or the selected shape)
+  void drawDebugLines(const std::vector<sandbox_modules::DebugLine>& lines, bool in2D);  // lines of the scene over the view
   ImVec2 canvasToWindow(glm::vec2 canvas) const;  // a point of the 2D canvas in window pixels (2D view, or play)
+  // ---- cutscenes (sequencer module): the timeline tab, cameras of the scene taking over the view
+  bool showSequencer_ = true;
+  void drawSequencerOverlays(bool ja);  // the fade, camera outlines, and the note that a moment is shown
+  // What module screens (the timeline, inspector extras) may ask of the editor.
+  sandbox_modules::EditorHost moduleHost(bool ja);
+  // While a camera of the scene shows the picture (a sequence's camera cut, a Camera3D with
+  // "current", "look through this camera"), camera_ is that camera and the editor's / game's own
+  // one waits here. Everything that draws or picks uses camera_; what steers the own camera
+  // (following the player, saving the view) uses ownCamera().
+  std::optional<scene::OrbitCamera> ownCamera_;
+  scene::OrbitCamera& ownCamera() { return ownCamera_ ? *ownCamera_ : camera_; }
+  void applySceneCamera();    // every frame, after the scene moved
+  void releaseSceneCamera();  // camera_ is the own camera again
+  // A node was renamed or moved in the tree: what names it by its path follows (sequence tracks).
+  void nodePathChanged(const std::string& before, const nodes::Node& node);
   char cmdLine_[256] = {};
   char placeFilter_[64] = {};
   int placeCategory_ = 0;

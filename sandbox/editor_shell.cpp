@@ -181,7 +181,7 @@ void Editor::savePrefs() const {
 void Editor::setLayout(Layout layout) {
   layout_ = layout;
   dockBuilt_ = false;  // made again next frame
-  showTools_ = showOutliner_ = showDetails_ = showContent_ = showConsole_ = showFiles_ = showFast_ = true;
+  showTools_ = showOutliner_ = showDetails_ = showContent_ = showConsole_ = showFiles_ = showFast_ = showSequencer_ = true;
   savePrefs();
   setStatus(layout == Layout::Unreal ? "パネルを Unreal 風に並べました（右にアウトライナーと詳細）"
                                      : "パネルを Godot 風に並べました（左にシーン、右にインスペクター）");
@@ -200,6 +200,11 @@ nodes::Node* Editor::addNodeOfClass(const std::string& type) {
   tool_ = Tool::Select;
   commitEdit();
   setStatus(n->name() + " を足しました");
+  // a kind of node with a tab of its own (a Sequence: the timeline): bring that tab to the front
+  if (const char* panel = sandbox_modules::panelForNode(*n)) {
+    if (std::strcmp(panel, sandbox_modules::kSequencerWindowId) == 0) showSequencer_ = true;
+    focusPanel(panel);
+  }
   return n;
 }
 
@@ -326,6 +331,10 @@ void Editor::drawMenuBar(bool ja) {
     ImGui::MenuItem("FileSystem", nullptr, &showFiles_);
     ImGui::MenuItem("Fast Scene", nullptr, &showFast_);
     ImGui::MenuItem(T(ja, "コンソール", "Console"), nullptr, &showConsole_);
+    if (sandbox_modules::hasSequencer() && ImGui::MenuItem(T(ja, "シーケンサー（カットシーンのタイムライン）", "Sequencer (cutscene timeline)"), nullptr, showSequencer_)) {
+      showSequencer_ = !showSequencer_;
+      if (showSequencer_) focusPanel(sandbox_modules::kSequencerWindowId);
+    }
     ImGui::Separator();
     if (ImGui::BeginMenu(T(ja, "レイアウト", "Layout"))) {
       if (ImGui::MenuItem(T(ja, "Godot 風（左にシーン、右にインスペクター）", "Like Godot (scene left, inspector right)"), nullptr,

@@ -122,6 +122,7 @@ struct Options {
   bool inputPanel = false;
   std::string lookFrom;  // "+x" "-x" "+y" "-y" "+z" "-z": like clicking the corner axes
   int codeLine = 0;
+  int width = 0, height = 0;  // --size W H: the window's size (pictures of the editor at another size)
   std::string scene, root, save, screenshot, codeFile, codeSearch, exportDir;
 };
 
@@ -173,6 +174,10 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--input-panel")) o.inputPanel = true;
     else if (!std::strcmp(a, "--look-from")) o.lookFrom = next();
     else if (!std::strcmp(a, "--screenshot")) o.screenshot = next();
+    else if (!std::strcmp(a, "--size")) {  // --size W H
+      o.width = std::atoi(next().c_str());
+      o.height = std::atoi(next().c_str());
+    }
   }
   return o;
 }
@@ -889,6 +894,10 @@ int main(int argc, char** argv) {
   }
   wd.visible = !opt.hidden;
   wd.vsync = opt.frames < 0 && !opt.hidden;  // a hidden window with vsync can wait forever
+  if (opt.width >= 320 && opt.height >= 240) {
+    wd.width = opt.width;
+    wd.height = opt.height;
+  }
   if (splash) {
     wd.width = app::Splash::kWidth;
     wd.height = app::Splash::kHeight;

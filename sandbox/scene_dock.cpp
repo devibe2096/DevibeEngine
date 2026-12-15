@@ -117,7 +117,9 @@ void Editor::initNewNode(nodes::Node& n) {
     }
   }
   if (initNodeHook_) initNodeHook_(n);  // modules (2D, UI) place their nodes
-  sandbox_modules::nodeCreated(tree_, n);  // modules complete their nodes (a particle system gets its first emitter)
+  // modules complete their nodes (a particle system gets its first emitter, a camera sees what the view sees)
+  sandbox_modules::EditorHost host = moduleHost(true);
+  sandbox_modules::nodeCreated(tree_, n, view2D_ ? nullptr : &host.view);
 }
 
 // ---------------------------------------------------------------- the dock
@@ -143,9 +145,11 @@ void Editor::drawSceneDock(bool ja) {
   auto keepPlaceReparent = [&](nodes::Node& n, nodes::NodeId parent, int index) {
     const glm::mat4 world3 = nodes::globalTransform3D(n);
     const glm::vec2 world2 = nodes::globalPosition2D(n);
+    const std::string before = n.path();
     if (!tree_.reparent(n.id(), parent, index)) return false;
     if (n.family() == nodes::Family::Spatial3D) nodes::setGlobalTransform3D(n, world3);
     if (n.isA("Node2D")) nodes::setGlobalPosition2D(n, world2);
+    nodePathChanged(before, n);  // sequences that move it follow it to its new place in the tree
     return true;
   };
 
@@ -209,7 +213,11 @@ void Editor::drawSceneDock(bool ja) {
       if (ImGui::IsWindowAppearing() || !ImGui::IsAnyItemActive()) ImGui::SetKeyboardFocusHere();
       if (ImGui::InputText("##rename", renameBuf_, sizeof(renameBuf_),
                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll)) {
-        if (renameBuf_[0] && tree_.rename(n.id(), renameBuf_)) changed = true;
+        const std::string before = n.path();
+        if (renameBuf_[0] && tree_.rename(n.id(), renameBuf_)) {
+          nodePathChanged(before, n);
+          changed = true;
+        }
         renaming_ = nodes::kNoNode;
       } else if (ImGui::IsItemDeactivated()) {
         renaming_ = nodes::kNoNode;
