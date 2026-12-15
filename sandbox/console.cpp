@@ -117,6 +117,7 @@ constexpr const char* kHelp =
     "  uiclick パス               プレイ中に UI のボタンを押す\n"
     "  modules                    入っているモジュール（2d, ui ...）\n"
     "  sound パス / expect playing パス [false]   音を鳴らす / 鳴っているか（テスト用）\n"
+    "  companion act / praise / watch / scold / say ことば / wait [秒] / status / reset   育つキャラ（プレイ中）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

@@ -1,0 +1,40 @@
+{
+  "format": "devibe-scene",
+  "version": 1,
+  "nodes": {
+    "format": "devibe-nodes",
+    "version": 1,
+    "root": {
+      "id": 1,
+      "name": "Scene",
+      "type": "Node2D",
+      "children": [
+        {
+          "id": 2,
+          "name": "Stage",
+          "type": "CompanionStage2D"
+        }
+      ]
+    }
+  },
+  "objects": [],
+  "settings": {
+    "camera": {
+      "distance": 11.0,
+      "followSharpness": 8.0,
+      "fov": 40.0,
+      "orthoHeight": 12.0,
+      "orthographic": false,
+      "pitch": 50.0,
+      "yaw": 45.0
+    },
+    "editor": {
+      "gridSize": 0.5,
+      "gridSnap": true
+    },
+    "player": {
+      "runMultiplier": 1.8,
+      "speed": 5.0
+    }
+  }
+}

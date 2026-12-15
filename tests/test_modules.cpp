@@ -381,3 +381,67 @@ TEST_CASE(audio_plays_and_fades_with_distance) {
   CHECK(!player.lastError().empty());
 }
 #endif
+
+#if DEVIBE_MODULE_COMPANION
+#include "devibe/companion/companion_nodes.h"
+
+// The sample screen as a node: it draws in the editor (a still preview) and in play, and the
+// mouse and keyboard reach the companion (built-in lines: no LLM is needed).
+TEST_CASE(companion_stage_draws_and_takes_input) {
+  companion::registerModule();
+  const ClassInfo* info = ClassDB::instance().find("CompanionStage2D");
+  CHECK(info && info->module == "companion");
+  SceneTree tree("Node2D", "Scene");
+  Node* stage = tree.create("CompanionStage2D", &tree.root(), "Stage");
+  CHECK(stage != nullptr);
+  if (!stage) return;
+  stage->set("use_llm", false);
+  stage->set("autosave", false);
+  stage->set("seed", 5);
+  CanvasItems& items = CanvasItems::instance();
+  items.viewport = kBaseViewport;
+  auto draw = [&] {
+    canvas::DrawList list;
+    CanvasPainter painter(list, nullptr, glm::mat3{1.0f}, render::Rect{0, 0, 1280, 720});
+    items.draw(tree, painter);
+    return list.vertices.size();
+  };
+  CHECK(draw() > 100);  // the preview in the editor
+
+  companion::CompanionRunner& runner = companion::CompanionRunner::instance();
+  runner.start(tree, {});
+  CHECK(runner.active());
+  companion::StageInput in;
+  runner.step(tree, 1.0f / 60.0f, in);
+  CHECK(stage->getInt("turn") == 0);
+  // the space bar with an empty text field: "see what she does"
+  in.typed = U" ";
+  runner.step(tree, 1.0f / 60.0f, in);
+  in.typed.clear();
+  for (int i = 0; i < 5; ++i) runner.step(tree, 1.0f / 60.0f, in);
+  CHECK(stage->getInt("turn") == 1);
+  CHECK(stage->getInt("phase") == 2);  // waiting for a reaction
+  CHECK(!stage->getString("last_line").empty());
+  CHECK(draw() > 100);
+  // a click on "ほめる" (the first button of the row; the layout is fixed for a 1280 x 720 canvas)
+  in.pointer = {16.0f + 18.0f + 58.0f, 720.0f - 16.0f - 172.0f + 50.0f + 23.0f};
+  in.pressed = in.down = true;
+  runner.step(tree, 1.0f / 60.0f, in);
+  in.pressed = in.down = false;
+  for (int i = 0; i < 5; ++i) runner.step(tree, 1.0f / 60.0f, in);
+  CHECK(stage->getInt("feedback_count") == 1);
+  CHECK(stage->getInt("phase") == 0);
+  // typed words and Enter: their tone is felt even without an LLM
+  in.typed = U"ありがとう";
+  runner.step(tree, 1.0f / 60.0f, in);
+  in.typed.clear();
+  in.enter = true;
+  runner.step(tree, 1.0f / 60.0f, in);
+  in.enter = false;
+  for (int i = 0; i < 5; ++i) runner.step(tree, 1.0f / 60.0f, in);
+  CHECK(runner.companion() && runner.companion()->memory.history.size() >= 4);
+  CHECK(draw() > 100);
+  runner.stop();
+  CHECK(!runner.active());
+}
+#endif

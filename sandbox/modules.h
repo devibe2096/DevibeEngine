@@ -49,4 +49,21 @@ void chaseStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
 std::vector<std::string> chaseStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 moveAxis, bool& changed);
 void chaseStop();
 
+// The growing character in play (companion module): the mouse and keyboard go to its screen.
+// companionStep returns texts like "action prank" for the log.
+struct CompanionInput {
+  glm::vec2 pointer{-100000.0f};  // canvas units
+  bool down = false, pressed = false, released = false;
+  std::u32string typed;           // letters typed this frame
+  bool enter = false, backspace = false, backspaceDown = false;
+  float bottomInset = 0.0f;       // canvas units at the bottom covered by the editor's bars
+};
+void companionStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
+std::vector<std::string> companionStep(devibe::nodes::SceneTree& tree, float dt, const CompanionInput& input);
+void companionStop();
+// True while a CompanionStage2D runs (it fills the screen: the editor hides its own play HUD).
+bool companionActive();
+// The console command "companion ..." (docs/background-dev.md). False when it failed.
+bool companionCommand(devibe::nodes::SceneTree& tree, const std::vector<std::string>& args, std::string& out);
+
 }  // namespace sandbox_modules

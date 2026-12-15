@@ -62,6 +62,8 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `rect パス` | UI の部品の四角（画面 1280×720 での位置と大きさ） |
 | `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
 | `modules` | 入っているモジュール |
+| `companion act` / `praise` / `watch` / `scold` / `say ことば` | 育つキャラ（プレイ中）: 自分で行動させる / ほめる・みまもる・しかる / 話しかける |
+| `companion wait [秒]` / `status` / `reset` | 返事が終わるまで待つ（LLM は本当の秒数で答えるので、`frames` ではなくこれで待つ）/ 状態を出す / 育て直す |
 | `sound パス` / `expect playing パス [false]` | 音のノードを鳴らす / 鳴っているか（ウィンドウなしでは無音で混ぜるだけ） |
 | `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |

@@ -563,6 +563,8 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
     sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
+    sandbox_modules::companionStart(tree_, toUtf8(project_.dir));  // a growing character (CompanionStage2D), if there is one
+    if (sandbox_modules::companionActive()) hud_.visible = false;  // its screen fills the window (F3 shows the HUD again)
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
@@ -570,6 +572,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
     sandbox_modules::chaseStop();
+    sandbox_modules::companionStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -642,6 +645,29 @@ void Editor::update(float dt) {
       bool chased = false;
       for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
         std::printf("[Chase] %s\n", e.c_str());
+    }
+    if (sandbox_modules::companionActive()) {
+      // the growing character: the mouse (in canvas units, like the game UI) and what was typed
+      const glm::vec2 fb{static_cast<float>(window_.framebufferWidth()), static_cast<float>(window_.framebufferHeight())};
+      const float dpi = fb.x / std::max(1.0f, static_cast<float>(in.windowWidth()));
+      sandbox_modules::CompanionInput ci;
+      glm::vec2 viewport;
+      const glm::mat3 fit = nodes::CanvasItems::fitToWindow(fb, &viewport);
+      ci.pointer = nodes::apply2D(glm::inverse(fit), glm::vec2{in.mouseX(), in.mouseY()} * dpi);
+      // the play bar and the status line sit on the bottom 80 pixels of the window: the screen keeps clear of them
+      ci.bottomInset = 80.0f * viewport.y / std::max(1.0f, static_cast<float>(in.windowHeight()));
+      if (!io.WantCaptureMouse) {
+        ci.down = in.mouseDown(MouseButton::Left);
+        ci.pressed = in.mousePressed(MouseButton::Left);
+        ci.released = in.mouseReleased(MouseButton::Left);
+      }
+      if (!typing) {
+        ci.typed = in.typedText();
+        ci.enter = in.pressed(Key::Enter);
+        ci.backspace = in.pressed(Key::Backspace);
+        ci.backspaceDown = in.down(Key::Backspace);
+      }
+      for (const std::string& e : sandbox_modules::companionStep(tree_, dt, ci)) std::printf("[Companion] %s\n", e.c_str());
     }
     updatePlay(dt);
   } else {

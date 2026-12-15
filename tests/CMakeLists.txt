@@ -159,3 +159,22 @@ if(DEVIBE_MODULE_CHASE)
                    "modules; open scenes/chase.scene.json; expect prop Scene/Arena/Enemy brain 0; set Scene/Arena/Player position 1040 360; play; frames 25; expect prop Scene/Arena caught_count 1; edit; expect prop Scene/Arena caught_count 0; expect prop Scene/Arena/Player position 1040 360; open scenes/chase_ai.scene.json; expect prop Scene/Arena/Enemy brain 1; play; frames 60; edit; expect prop Scene/Arena/Enemy position 1120 360")
   set_tests_properties(sandbox_chase PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
+
+# The companion module: learning, personality, memory, lines, save file and the talk flow (no LLM
+# needed: built-in lines). The numbers are the same as in the Godot version's tests.
+if(DEVIBE_MODULE_COMPANION)
+  add_executable(test_companion test_companion.cpp)
+  target_link_libraries(test_companion PRIVATE devibe_core devibe_mod_companion)
+  devibe_set_warnings(test_companion)
+  devibe_setup_executable(test_companion)
+  set_target_properties(test_companion PROPERTIES FOLDER "Tests")
+  add_test(NAME companion COMMAND test_companion)
+  set_tests_properties(companion PROPERTIES LABELS "unit" TIMEOUT 60)
+
+  # The sample scene in the editor (hidden, built-in lines, no save file): one round of
+  # "she does something -> praise", then words whose tone becomes the reward, then back to edit.
+  add_test(NAME sandbox_companion
+           COMMAND DevibeSandbox --project ${PROJECT_SOURCE_DIR}/projects/starter --run
+                   "modules; open scenes/companion.scene.json; set Scene/Stage use_llm false; set Scene/Stage autosave false; set Scene/Stage seed 5; expect prop Scene/Stage turn 0; play; frames 3; companion act; companion wait 10; expect prop Scene/Stage turn 1; expect prop Scene/Stage phase 2; companion praise; companion wait 10; expect prop Scene/Stage phase 0; expect prop Scene/Stage feedback_count 1; companion act; companion wait 10; companion say こら！だめでしょ; companion wait 10; expect prop Scene/Stage feedback_count 2; companion say わたしは ミケという猫を飼っている; companion wait 10; expect prop Scene/Stage feedback_count 2; frames 5; edit; expect prop Scene/Stage turn 0")
+  set_tests_properties(sandbox_companion PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()

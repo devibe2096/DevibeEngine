@@ -248,6 +248,13 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     }
     return true;
   }
+  // The growing character (companion module): act, praise / watch / scold, say, wait, status, reset.
+  if (c == "companion") {
+    std::string out;
+    const bool ok = sandbox_modules::companionCommand(ed.tree_, a, out);
+    if (!out.empty()) print(out, ok ? 0 : 2);
+    return ok;
+  }
   // Clicks a UI control in play like the mouse would (press and release in its middle).
   if (c == "uiclick") {
     if (a.size() < 2) return fail("使い方: uiclick パス（プレイ中）");
