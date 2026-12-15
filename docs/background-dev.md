@@ -50,7 +50,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `undo` / `redo` | 戻す・やり直す |
 | `new` / `open ファイル` / `save [ファイル]` | シーン |
 | `play` / `edit` | プレイモード・編集モード |
-| `frames N` | ゲームを N フレーム進める |
+| `frames N` | ゲームを N フレーム進める（`--run` の同じ行のあとのコマンドは、進め終わってから動く） |
 | `screenshot ファイル.png` | 画面を保存 |
 | `export [フォルダー]` | 他のエンジン向けに書き出す |
 | `expect count N` | 物の数が N でなければ失敗（テスト用） |

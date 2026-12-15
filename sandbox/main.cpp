@@ -636,7 +636,10 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
       // the next commands, once the frames and the picture the earlier ones asked for are done
       while (console.framesToRun == 0 && console.pendingScreenshot.empty() && !console.quit) {
         std::string line;
-        if (!opt.run.empty()) {
+        if (!console.waiting.empty()) {
+          line = console.waiting.front();
+          console.waiting.erase(console.waiting.begin());
+        } else if (!opt.run.empty()) {
           if (runQueue.empty()) break;
           line = runQueue.front();
           runQueue.erase(runQueue.begin());
@@ -645,7 +648,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
         }
         console.run(line);
       }
-      const bool idle = console.framesToRun == 0 && console.pendingScreenshot.empty();
+      const bool idle = console.framesToRun == 0 && console.pendingScreenshot.empty() && console.waiting.empty();
       if (console.quit || (idle && (opt.run.empty() ? !std::cin.good() : runQueue.empty()))) break;
       if (console.framesToRun > 0) --console.framesToRun;
     }

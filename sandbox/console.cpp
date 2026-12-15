@@ -143,13 +143,20 @@ fs::path Console::resolve(const std::string& file) const {
 
 bool Console::run(const std::string& line) {
   bool ok = true;
-  for (const std::string& cmd : splitCommands(line)) {
+  const auto cmds = splitCommands(line);
+  for (std::size_t i = 0; i < cmds.size(); ++i) {
+    const std::string& cmd = cmds[i];
     const auto args = splitWords(cmd);
     if (args.empty()) continue;
     print(cmd.substr(cmd.find_first_not_of(" \t")), 1);
     if (!runOne(args)) {
       ++errors_;
       ok = false;
+    }
+    // "frames N" / "screenshot": the rest waits until the frames ran and the picture is saved
+    if (headless && (framesToRun > 0 || !pendingScreenshot.empty()) && i + 1 < cmds.size()) {
+      waiting.insert(waiting.begin(), cmds.begin() + static_cast<std::ptrdiff_t>(i + 1), cmds.end());
+      break;
     }
   }
   return ok;

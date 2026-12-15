@@ -123,3 +123,11 @@ if(DEVIBE_MODULE_UI AND DEVIBE_MODULE_2D)
                    "modules; add Control Scene HUD; expect prop Scene/HUD anchors_preset 16; add VBoxContainer Scene/HUD Menu; set Scene/HUD/Menu anchors_preset 9; set Scene/HUD/Menu custom_minimum_size 240 0; add Label Scene/HUD/Menu Title; set Scene/HUD/Menu/Title text ゲーム; add Button Scene/HUD/Menu Start; add CheckBox Scene/HUD/Menu Sound; expect rect Scene/HUD 0 0 1280 720; expect rect Scene/HUD/Menu/Start 520 340 240 34; add ProgressBar Scene/HUD HP; set Scene/HUD/HP anchors_preset 2; expect rect Scene/HUD/HP 1120 0 160 48; add Sprite2D Scene Hero; set Scene/Hero position 200 500; view 2d; frames 3; save ${CMAKE_CURRENT_BINARY_DIR}/ui_test.scene.json; new; open ${CMAKE_CURRENT_BINARY_DIR}/ui_test.scene.json; expect prop Scene/HUD/Menu/Title text ゲーム; expect rect Scene/HUD/Menu/Start 520 340 240 34; play; frames 2; uiclick Scene/HUD/Menu/Start; uiclick Scene/HUD/Menu/Sound; expect prop Scene/HUD/Menu/Sound button_pressed true")
   set_tests_properties(sandbox_ui PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
+
+# Timers and tweens in play (animation module): a box goes up in 1 s, and is back when editing again.
+if(DEVIBE_MODULE_ANIMATION)
+  add_test(NAME sandbox_anim
+           COMMAND DevibeSandbox --new --run
+                   "add MeshInstance3D Scene Box; set Scene/Box position 3 0 3; add PropertyTween Scene/Box Up; set Scene/Box/Up to 3 2 3; set Scene/Box/Up ease 0; add Timer Scene Tick; set Scene/Tick wait_time 0.25; play; frames 30; expect prop Scene/Box position 3 1 3; frames 40; expect prop Scene/Box position 3 2 3; edit; expect prop Scene/Box position 3 0 3")
+  set_tests_properties(sandbox_anim PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()

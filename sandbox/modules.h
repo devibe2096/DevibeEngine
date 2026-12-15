@@ -28,4 +28,10 @@ std::vector<std::string> uiPointer(devibe::nodes::SceneTree& tree, const Pointer
 bool pointerOverUi(const devibe::nodes::SceneTree& tree, glm::vec2 position);
 void resetUi();
 
+// Timers and tweens in play (animation module). animStep returns texts like "Tick: timeout" and
+// sets `changed` when node values moved (the editor then pushes them to the 3D world).
+void animStart(devibe::nodes::SceneTree& tree);
+std::vector<std::string> animStep(devibe::nodes::SceneTree& tree, float dt, bool& changed);
+void animStop();
+
 }  // namespace sandbox_modules

@@ -256,3 +256,63 @@ TEST_CASE(core_runs_without_modules) {
 }
 
 
+
+#if DEVIBE_MODULE_ANIMATION
+#include "devibe/anim/animation.h"
+
+TEST_CASE(anim_easing_ends) {
+  using devibe::anim::Ease;
+  for (int e = 0; e <= static_cast<int>(Ease::Elastic); ++e) {
+    CHECK(near(devibe::anim::ease(static_cast<Ease>(e), 0.0f), 0.0f));
+    CHECK(near(devibe::anim::ease(static_cast<Ease>(e), 1.0f), 1.0f));
+  }
+  CHECK(devibe::anim::ease(Ease::In, 0.5f) < 0.5f);
+  CHECK(devibe::anim::ease(Ease::Out, 0.5f) > 0.5f);
+}
+
+TEST_CASE(anim_timer_and_tween) {
+  devibe::anim::registerModule();
+  SceneTree tree("Node3D", "World");
+  Node* box = tree.create("Node3D", &tree.root(), "Box");
+  Node* timer = tree.create("Timer", &tree.root(), "Tick");
+  timer->set("wait_time", 0.5f);
+  Node* tw = tree.create("PropertyTween", box, "Up");
+  tw->set("property", "position");
+  tw->set("to", "0 2 0");
+  tw->set("duration", 1.0f);
+  tw->set("ease", 0);  // linear
+  devibe::anim::Animator a;
+  a.start(tree);
+  int timeouts = 0;
+  for (int i = 0; i < 10; ++i)
+    for (const auto& e : a.step(tree, 0.1f))
+      if (e.what == "timeout") ++timeouts;
+  CHECK(timeouts == 2);
+  CHECK(near(box->getVec3("position").y, 2.0f));
+  CHECK(!a.running(tw->id()));  // once: finished
+  // ping-pong: back at the start after 2 durations
+  tw->set("loop", 2);
+  tw->set("use_from", true);
+  tw->set("from", "0 0 0");
+  CHECK(a.play(tree, tw->id()));
+  a.step(tree, 0.5f);
+  CHECK(near(box->getVec3("position").y, 1.0f));
+  a.step(tree, 1.0f);
+  CHECK(near(box->getVec3("position").y, 1.0f));  // 1.5 s: coming back
+  a.step(tree, 0.5f);
+  CHECK(near(box->getVec3("position").y, 0.0f));
+  CHECK(!a.changed().empty());
+  // a target path and a color
+  Node* t2 = tree.create("PropertyTween", &tree.root(), "Fade");
+  tree.create("Node2D", &tree.root(), "Ghost");
+  t2->set("target", "Ghost");
+  t2->set("property", "modulate");
+  t2->set("use_from", true);
+  t2->set("from", "1 1 1 1");
+  t2->set("to", "1 1 1 0");
+  t2->set("ease", 0);
+  a.play(tree, t2->id());
+  a.step(tree, 0.5f);
+  CHECK(near(tree.findByPath("Ghost")->getColor("modulate").a, 0.5f));
+}
+#endif

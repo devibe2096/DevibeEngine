@@ -1,3 +1,4 @@
 # Optional feature modules (docs/modules.md). Order = dependency order.
 add_subdirectory(2d)
 add_subdirectory(ui)
+add_subdirectory(animation)

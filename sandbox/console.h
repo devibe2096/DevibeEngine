@@ -32,6 +32,7 @@ class Console {
   int framesToRun = 0;             // "frames N": let the game run N frames before the next command
   std::string pendingScreenshot;   // "screenshot FILE": save the picture after a few frames
   int screenshotFrames = 0;
+  std::vector<std::string> waiting;  // commands after a "frames" / "screenshot" on the same line
   bool quit = false;               // "quit" (only without a window: the editor is never closed by a command)
   bool headless = false;           // started with --console
   void screenshotSaved(bool ok);   // called by the frame loop
