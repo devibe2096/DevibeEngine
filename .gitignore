@@ -8,6 +8,9 @@ imgui.ini
 /logs/
 *.lnk
 
+# git worktrees for branch work (see AGENTS.md)
+/_worktrees/
+
 # editor pictures of scenes (Fast Scene), made again when missing
 .devibe/cache/
 
