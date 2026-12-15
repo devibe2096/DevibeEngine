@@ -38,7 +38,8 @@ bool Editor::inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo&
   if (isSet) ImGui::TextUnformatted(label.c_str());
   else ImGui::TextDisabled("%s", label.c_str());
   if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("%s%s%s%s", p.name.c_str(), p.noteJa.empty() ? "" : "\n", p.noteJa.c_str(),
+    // the whole label (it may be cut off in a narrow panel), the property's name, and what it does
+    ImGui::SetTooltip("%s\n%s%s%s%s", label.c_str(), p.name.c_str(), p.noteJa.empty() ? "" : "\n", p.noteJa.c_str(),
                       isSet ? T(ja, "\n右クリックで既定に戻す", "\nRight click: reset") : "");
   }
   ImGui::PushID(p.name.c_str());
@@ -203,21 +204,29 @@ void Editor::drawNodeInspector(bool ja) {
     if (own.empty() && !volume) continue;
     ImGui::PushID(c->name.c_str());
     if (ui::collapsingHeader((ja && !c->labelJa.empty() ? c->labelJa : c->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-      if (ImGui::BeginTable("##props", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.4f);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
-        std::string group;
-        for (const nodes::PropertyInfo* p : own) {
-          if (p->group != group && !p->group.empty()) {
-            group = p->group;
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextDisabled("%s", group.c_str());
-          }
-          done |= inspectProperty(ja, *n, *p);
+      // One table per group of properties, with the group's name across the whole width above it.
+      // The tables share one id, so dragging the line between names and values moves it in all of them.
+      std::string group;
+      bool tableOpen = false;
+      for (const nodes::PropertyInfo* p : own) {
+        if (p->group != group && !p->group.empty()) {
+          if (tableOpen) ImGui::EndTable();
+          tableOpen = false;
+          group = p->group;
+          ImGui::PushStyleColor(ImGuiCol_Text, ui::palette().foregroundDim);
+          ImGui::SeparatorText(group.c_str());
+          ImGui::PopStyleColor();
         }
-        ImGui::EndTable();
+        if (!tableOpen) {
+          tableOpen = ImGui::BeginTable("##props", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable | ImGuiTableFlags_NoBordersInBody);
+          if (tableOpen) {
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.46f);
+            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.54f);
+          }
+        }
+        if (tableOpen) done |= inspectProperty(ja, *n, *p);
       }
+      if (tableOpen) ImGui::EndTable();
       if (volume && reg_.valid(selected_)) {
         if (auto* v = reg_.tryGet<scene::PostVolume>(selected_)) {
           ImGui::PushItemWidth(-110);
@@ -230,7 +239,7 @@ void Editor::drawNodeInspector(bool ja) {
   }
 
   // what a module adds for this node (e.g. the collision answers per channel)
-  done |= sandbox_modules::inspectorExtras(*n, ja);
+  done |= sandbox_modules::inspectorExtras(*n, tree_, ja);
 
   // values the classes do not know (a module that is switched off): kept, shown read-only
   std::vector<std::string> unknown;

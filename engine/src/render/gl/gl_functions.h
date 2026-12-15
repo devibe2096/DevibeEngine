@@ -73,6 +73,33 @@ inline constexpr GLenum kRGBA16F = 0x881A;
 inline constexpr GLenum kHalfFloat = 0x140B;
 inline constexpr GLenum kDepthComponent = 0x1902;
 inline constexpr GLenum kDepthComponent24 = 0x81A6;
+inline constexpr GLenum kOne = 1;
+inline constexpr GLenum kPoints = 0x0000;
+inline constexpr GLenum kLines = 0x0001;
+inline constexpr GLenum kTriangleStrip = 0x0005;
+inline constexpr GLenum kDynamicCopy = 0x88EA;
+inline constexpr GLenum kDynamicDraw = 0x88E8;
+inline constexpr GLenum kRasterizerDiscard = 0x8C89;
+inline constexpr GLenum kTransformFeedbackBuffer = 0x8C8E;
+inline constexpr GLenum kInterleavedAttribs = 0x8C8C;
+inline constexpr GLenum kTexture1 = 0x84C1;
+inline constexpr GLenum kTextureCompareMode = 0x884C;
+inline constexpr GLenum kTextureCompareFunc = 0x884D;
+inline constexpr GLenum kCompareRefToTexture = 0x884E;
+inline constexpr GLenum kNone = 0;
+inline constexpr GLenum kFront = 0x0404;
+inline constexpr GLenum kBack = 0x0405;
+inline constexpr GLenum kLess = 0x0201;
+inline constexpr GLenum kPolygonOffsetFill = 0x8037;
+inline constexpr GLenum kClampToBorder = 0x812D;
+inline constexpr GLenum kTextureBorderColor = 0x1004;
+inline constexpr GLenum kR8 = 0x8229;
+inline constexpr GLenum kRed = 0x1903;
+inline constexpr GLenum kRGB16F = 0x881B;
+inline constexpr GLenum kRGB = 0x1907;
+inline constexpr GLenum kSrcColor = 0x0300;
+inline constexpr GLenum kDstColor = 0x0306;
+inline constexpr GLenum kZero = 0;
 
 // X(return type, name without "gl", parameter types...)
 #define DEVIBE_GL_FUNCTIONS(X)                                                                  \
@@ -133,7 +160,25 @@ inline constexpr GLenum kDepthComponent24 = 0x81A6;
   X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                           \
   X(void, BindFramebuffer, GLenum, GLuint)                                                      \
   X(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint)                          \
-  X(GLenum, CheckFramebufferStatus, GLenum)
+  X(GLenum, CheckFramebufferStatus, GLenum)                                                     \
+  X(void, TransformFeedbackVaryings, GLuint, GLsizei, const GLchar* const*, GLenum)             \
+  X(void, BeginTransformFeedback, GLenum)                                                       \
+  X(void, EndTransformFeedback)                                                                 \
+  X(void, BindBufferBase, GLenum, GLuint, GLuint)                                               \
+  X(void, VertexAttribDivisor, GLuint, GLuint)                                                  \
+  X(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei)                                 \
+  X(void, DrawElementsInstanced, GLenum, GLsizei, GLenum, const void*, GLsizei)                 \
+  X(void, GetBufferSubData, GLenum, GLsizeiptr, GLsizeiptr, void*)                              \
+  X(void, BufferSubData, GLenum, GLsizeiptr, GLsizeiptr, const void*)                           \
+  X(void, Uniform1fv, GLint, GLsizei, const GLfloat*)                                           \
+  X(void, UniformMatrix3fv, GLint, GLsizei, GLboolean, const GLfloat*)                          \
+  X(void, DisableVertexAttribArray, GLuint)                                                     \
+  X(void, DrawBuffer, GLenum)                                                                   \
+  X(void, ReadBuffer, GLenum)                                                                   \
+  X(void, CullFace, GLenum)                                                                     \
+  X(void, PolygonOffset, GLfloat, GLfloat)                                                      \
+  X(void, TexParameterfv, GLenum, GLenum, const GLfloat*)                                       \
+  X(void, ColorMask, GLboolean, GLboolean, GLboolean, GLboolean)
 
 #define DEVIBE_GL_DECLARE(ret, name, ...)                    \
   using PFN_##name = ret(DEVIBE_GLAPI*)(__VA_ARGS__);        \

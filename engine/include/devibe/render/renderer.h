@@ -13,6 +13,7 @@
 
 #include <glm/glm.hpp>
 
+#include "devibe/render/particles.h"
 #include "devibe/render/post_process.h"
 
 namespace devibe::platform {
@@ -140,6 +141,19 @@ class Renderer {
   // 2D on top of the 3D scene, in submit order. Data is copied.
   virtual void submitOverlay(const OverlayBatch& batch) = 0;
   virtual void endFrame() = 0;
+
+  // ---- GPU particles (devibe/render/particles.h)
+  // A buffer of `capacity` particles on the graphics card. An invalid handle when there are none.
+  virtual ParticleBufferHandle createParticleBuffer(std::uint32_t capacity) = 0;
+  virtual void destroyParticleBuffer(ParticleBufferHandle buffer) = 0;
+  virtual void resetParticles(ParticleBufferHandle buffer) = 0;  // every particle dead
+  // One simulation step, done by the GPU right away.
+  virtual void simulateParticles(ParticleBufferHandle buffer, const ParticleSimParams& params) = 0;
+  // Draws the particles in this frame: with the 3D scene (after everything solid), or, for canvas
+  // particles, on top in submit order like overlay batches.
+  virtual void submitParticles(ParticleBufferHandle buffer, const ParticleDrawParams& params) = 0;
+  // Reads the particles back from the graphics card (tests and counters; slow).
+  virtual std::vector<ParticleState> readParticles(ParticleBufferHandle buffer) = 0;
 
   // Reads the current frame back (RGBA, rows top to bottom). Used for screenshots and tests.
   virtual std::vector<std::uint8_t> readPixels(int width, int height) = 0;

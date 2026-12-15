@@ -11,6 +11,7 @@
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
 #include "gl_functions.h"
+#include "particles_gl.h"
 
 namespace devibe::render {
 namespace {
@@ -292,6 +293,7 @@ class OpenGLRenderer final : public Renderer {
     if (overlayIbo_) DeleteBuffers(1, &overlayIbo_);
     if (overlayVao_) DeleteVertexArrays(1, &overlayVao_);
     if (whiteTexture_) DeleteTextures(1, &whiteTexture_);
+    particles_.shutdown();
     releaseTargets();
     for (GLuint p : {downsampleProgram_, blurProgram_, compositeProgram_})
       if (p) DeleteProgram(p);
@@ -381,7 +383,57 @@ class OpenGLRenderer final : public Renderer {
     TexImage2D(kTexture2D, 0, static_cast<GLint>(kRGBA8), 1, 1, 0, kRGBA, kUnsignedByte, white);
     TexParameteri(kTexture2D, kTextureMagFilter, static_cast<GLint>(kNearest));
     TexParameteri(kTexture2D, kTextureMinFilter, static_cast<GLint>(kNearest));
+    if (!particles_.init()) std::fprintf(stderr, "[Render] GPU particles are not available on this graphics driver\n");
     return true;
+  }
+
+  // ---- GPU particles
+  ParticleBufferHandle createParticleBuffer(std::uint32_t capacity) override { return particles_.create(capacity); }
+  void destroyParticleBuffer(ParticleBufferHandle buffer) override { particles_.destroy(buffer); }
+  void resetParticles(ParticleBufferHandle buffer) override { particles_.reset(buffer); }
+  std::vector<ParticleState> readParticles(ParticleBufferHandle buffer) override { return particles_.read(buffer); }
+
+  void simulateParticles(ParticleBufferHandle buffer, const ParticleSimParams& params) override {
+    GLParticles::SceneView scene;
+    if (params.collision == ParticleCollision::SceneDepth) {
+      wantSceneDepth_ = true;  // this frame is drawn into the scene target, so its depth can be read next frame
+      if (lastFrameHadDepth_ && sceneDepth_) {
+        scene.depthTexture = sceneDepth_;
+        scene.viewProjection = lastViewProjection_;
+        scene.invViewProjection = glm::inverse(lastViewProjection_);
+        scene.cameraPosition = lastEye_;
+      }
+    }
+    particles_.simulate(buffer, params, scene);
+  }
+
+  void submitParticles(ParticleBufferHandle buffer, const ParticleDrawParams& params) override {
+    if (!buffer.valid()) return;
+    if (params.canvas) {  // 2D: in the overlay, in submit order
+      OverlayCommand c;
+      c.particles = static_cast<int>(particleDraws_.size());
+      overlayCommands_.push_back(c);
+    }
+    particleDraws_.push_back({buffer, params});
+  }
+
+  GLParticles::DrawView particleView() const {
+    GLParticles::DrawView v;
+    v.viewProjection = viewProjection_;
+    // the first two rows of the view-projection matrix point along the camera's right and up
+    v.cameraRight = glm::normalize(glm::vec3{viewProjection_[0][0], viewProjection_[1][0], viewProjection_[2][0]});
+    v.cameraUp = glm::normalize(glm::vec3{viewProjection_[0][1], viewProjection_[1][1], viewProjection_[2][1]});
+    v.cameraPosition = eye_;
+    v.framebufferSize = glm::vec2{static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
+    return v;
+  }
+
+  void drawParticles(const std::pair<ParticleBufferHandle, ParticleDrawParams>& draw) {
+    GLParticles::DrawView v = particleView();
+    const std::uint32_t tex = draw.second.texture;
+    v.texture = tex != 0 && tex <= textures_.size() ? textures_[tex - 1] : whiteTexture_;
+    particles_.draw(draw.first, draw.second, v);
+    ++drawCalls_;
   }
 
   GLuint linkProgram(const char* vsSource, const char* fsSource) {
@@ -487,6 +539,7 @@ class OpenGLRenderer final : public Renderer {
     overlayVertices_.clear();
     overlayIndices_.clear();
     overlayCommands_.clear();
+    particleDraws_.clear();
     frameWidth_ = width;
     frameHeight_ = height;
     drawCalls_ = 0;
@@ -539,7 +592,9 @@ class OpenGLRenderer final : public Renderer {
   }
 
   void endFrame() override {
-    const bool passes = needsPostPasses(post_) && frameWidth_ >= 8 && frameHeight_ >= 8 && ensureTargets();
+    // The scene goes into its own target when the picture is treated afterwards (post process), or
+    // when particles want to bounce off what the camera sees (they read this frame's depth next frame).
+    const bool passes = (needsPostPasses(post_) || wantSceneDepth_) && frameWidth_ >= 8 && frameHeight_ >= 8 && ensureTargets();
     if (passes) {
       BindFramebuffer(kFramebuffer, scene_.fbo);
       Viewport(0, 0, frameWidth_, frameHeight_);
@@ -572,11 +627,27 @@ class OpenGLRenderer final : public Renderer {
     for (const DrawItem& item : items_)
       if (item.blend == BlendMode::Alpha) draw(item);
 
+    // Pass 3: particles of the 3D scene (behind solid things they are hidden; they hide nothing)
+    bool anyParticles = false;
+    for (std::size_t i = 0; i < particleDraws_.size(); ++i) {
+      if (particleDraws_[i].second.canvas) continue;
+      drawParticles(particleDraws_[i]);
+      anyParticles = true;
+    }
+    if (anyParticles) {
+      BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+      ActiveTexture(kTexture0);
+    }
+
     DepthMask(kTrue);
     if (passes) runPostPasses();
     drawOverlay();
     Disable(kBlend);
     BindVertexArray(0);
+    lastFrameHadDepth_ = passes;
+    lastViewProjection_ = viewProjection_;
+    lastEye_ = eye_;
+    wantSceneDepth_ = false;
   }
 
   void drawOverlay() {
@@ -595,6 +666,17 @@ class OpenGLRenderer final : public Renderer {
                kStreamDraw);
     Enable(kScissorTest);
     for (const OverlayCommand& c : overlayCommands_) {
+      if (c.particles >= 0) {
+        // 2D particles between the other overlay batches: draw them, then put the overlay state back
+        Disable(kScissorTest);
+        drawParticles(particleDraws_[static_cast<std::size_t>(c.particles)]);
+        BlendFunc(kSrcAlpha, kOneMinusSrcAlpha);
+        UseProgram(overlayProgram_);
+        BindVertexArray(overlayVao_);
+        ActiveTexture(kTexture0);
+        Enable(kScissorTest);
+        continue;
+      }
       const GLuint tex = (c.texture.valid() && c.texture.id <= textures_.size()) ? textures_[c.texture.id - 1]
                                                                                    : whiteTexture_;
       BindTexture(kTexture2D, tex);
@@ -811,7 +893,13 @@ class OpenGLRenderer final : public Renderer {
     TextureHandle texture;
     Rect clip;
     bool alphaOnly = false;
+    int particles = -1;  // >= 0: not triangles but an entry of particleDraws_ (2D particles)
   };
+  GLParticles particles_;
+  std::vector<std::pair<ParticleBufferHandle, ParticleDrawParams>> particleDraws_;
+  bool wantSceneDepth_ = false, lastFrameHadDepth_ = false;
+  glm::mat4 lastViewProjection_{1.0f};
+  glm::vec3 lastEye_{0.0f};
   GLuint overlayProgram_ = 0, overlayVao_ = 0, overlayVbo_ = 0, overlayIbo_ = 0, whiteTexture_ = 0;
   GLint uScreen_ = -1, uAlphaOnly_ = -1;
   std::vector<Vertex2D> overlayVertices_;

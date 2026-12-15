@@ -25,6 +25,7 @@ add_library(devibe_core STATIC
   src/scene/lights.cpp
   src/scene/node_world.cpp
   src/render/post_process.cpp
+  src/render/particles_cpu.cpp
   src/nodes/class_db.cpp
   src/nodes/node.cpp
   src/nodes/transform.cpp
@@ -40,6 +41,7 @@ add_library(devibe_runtime STATIC
   src/platform/window_glfw.cpp
   src/render/gl/gl_functions.cpp
   src/render/gl/renderer_gl.cpp
+  src/render/gl/particles_gl.cpp
   src/render/gl/imgui_layer_gl.cpp
   src/ui/theme.cpp
   src/input/gamepad_sdl3.cpp)

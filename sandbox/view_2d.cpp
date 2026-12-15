@@ -177,16 +177,19 @@ void Editor::renderCanvas(int fbw, int fbh) {
   const float winW = std::max(1.0f, static_cast<float>(window_.input().windowWidth()));
   const float dpi = fb.x / winW;  // framebuffer pixels per window pixel
   canvasList_.clear();
+  glm::mat3 canvasToFramebuffer{1.0f};  // for 2D particles: canvas units -> framebuffer pixels
   if (mode_ == Mode::Play) {
     glm::vec2 viewport;
     const glm::mat3 fit = CanvasItems::fitToWindow(fb, &viewport);
     items.layout(tree_, viewport, &uiFont_);
     items.camera2D = sandbox_modules::camera2D(tree_, viewport);
+    canvasToFramebuffer = fit * items.camera2D;
     CanvasPainter painter(canvasList_, &uiFont_, fit, render::Rect{0, 0, fb.x, fb.y});
     items.draw(tree_, painter);
     items.camera2D = glm::mat3{1.0f};
   } else {
     const glm::mat3 view = nodes::scale2D(glm::vec2{dpi}) * view2DMatrix();
+    canvasToFramebuffer = view;
     const ImVec4 r = gameViewRect();
     const render::Rect clip{r.x * dpi, r.y * dpi, r.z * dpi, r.w * dpi};
     CanvasPainter painter(canvasList_, &uiFont_, view, clip);
@@ -223,7 +226,10 @@ void Editor::renderCanvas(int fbw, int fbh) {
       }
     }
   }
+  // 2D particle effects under and over the 2D nodes (each emitter says which)
+  sandbox_modules::particlesDraw2D(tree_, canvasToFramebuffer, false);
   uiRenderer_->submit(canvasList_, uiFont_);
+  sandbox_modules::particlesDraw2D(tree_, canvasToFramebuffer, true);
 }
 
 // Play: the mouse on game UI buttons. Clicked names go to the status bar and the log.

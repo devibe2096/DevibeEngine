@@ -22,12 +22,20 @@
 
 #include "devibe/collision/collision.h"
 #endif
+#if DEVIBE_MODULE_PARTICLES
+#include <memory>
+
+#include "devibe/particles/particles.h"
+#endif
 
 namespace sandbox_modules {
 
 void registerAll() {
 #if DEVIBE_MODULE_COLLISION
   devibe::collision::registerModule();
+#endif
+#if DEVIBE_MODULE_PARTICLES
+  devibe::particles::registerModule();
 #endif
 #if DEVIBE_MODULE_2D
   devibe::d2::registerModule();
@@ -59,6 +67,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_COLLISION
   out.emplace_back("collision");
+#endif
+#if DEVIBE_MODULE_PARTICLES
+  out.emplace_back("particles");
 #endif
   return out;
 }
@@ -332,10 +343,143 @@ int collisionBodyCount() {
 #endif
 }
 
+// ---------------------------------------------------------------- particles
+
+#if DEVIBE_MODULE_PARTICLES
+namespace {
+std::unique_ptr<devibe::particles::ParticleSystems>& particleSystems() {
+  static std::unique_ptr<devibe::particles::ParticleSystems> p;
+  return p;
+}
+devibe::render::Renderer*& particleRenderer() {
+  static devibe::render::Renderer* r = nullptr;
+  return r;
+}
+}  // namespace
+#endif
+
+void particlesInit([[maybe_unused]] devibe::render::Renderer& renderer, [[maybe_unused]] const std::string& projectDir) {
+#if DEVIBE_MODULE_PARTICLES
+  auto& p = particleSystems();
+  p = std::make_unique<devibe::particles::ParticleSystems>(renderer);
+  p->setProjectDir(projectDir);
+  particleRenderer() = &renderer;
+#endif
+}
+
+void particlesShutdown() {
+#if DEVIBE_MODULE_PARTICLES
+  particleSystems().reset();
+  particleRenderer() = nullptr;
+#endif
+}
+
+void particlesStart() {
+#if DEVIBE_MODULE_PARTICLES
+  if (auto& p = particleSystems()) p->start();
+#endif
+}
+
+void particlesUpdate([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt, [[maybe_unused]] bool preview) {
+#if DEVIBE_MODULE_PARTICLES
+  if (auto& p = particleSystems()) p->update(tree, dt, preview);
+#endif
+}
+
+void particlesDraw3D([[maybe_unused]] const devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_PARTICLES
+  if (auto& p = particleSystems()) p->draw3D(tree);
+#endif
+}
+
+void particlesDraw2D([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] const glm::mat3& canvasToFramebuffer,
+                     [[maybe_unused]] bool front) {
+#if DEVIBE_MODULE_PARTICLES
+  if (auto& p = particleSystems()) p->draw2D(tree, canvasToFramebuffer, front);
+#endif
+}
+
+bool particlesRestart([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId system) {
+#if DEVIBE_MODULE_PARTICLES
+  if (auto& p = particleSystems()) return p->restart(tree, system);
+#endif
+  return false;
+}
+
+ParticleStats particlesStats([[maybe_unused]] devibe::nodes::NodeId emitter) {
+  ParticleStats out;
+#if DEVIBE_MODULE_PARTICLES
+  auto& p = particleSystems();
+  if (!p) return out;
+  const std::vector<devibe::render::ParticleState> all = p->readback(emitter);
+  if (all.empty()) return out;
+  out.known = true;
+  out.capacity = static_cast<int>(all.size());
+  glm::vec3 sum{0.0f};
+  for (const devibe::render::ParticleState& s : all) {
+    if (!s.alive()) continue;
+    if (out.alive == 0) out.lowest = out.highest = s.position;
+    out.lowest = glm::min(out.lowest, s.position);
+    out.highest = glm::max(out.highest, s.position);
+    sum += s.position;
+    ++out.alive;
+  }
+  if (out.alive > 0) out.center = sum / static_cast<float>(out.alive);
+#endif
+  return out;
+}
+
+std::string particlesSelfCheck() {
+#if DEVIBE_MODULE_PARTICLES
+  if (particleRenderer()) return devibe::particles::selfCheck(*particleRenderer());
+  return "パーティクルの準備ができていません";
+#else
+  return "particles モジュールが入っていません";
+#endif
+}
+
+std::vector<EffectTemplate> effectTemplates() {
+  std::vector<EffectTemplate> out;
+#if DEVIBE_MODULE_PARTICLES
+  namespace pt = devibe::particles;
+  for (int i = 1; i < static_cast<int>(pt::Template::Count); ++i) {
+    const pt::Template t = static_cast<pt::Template>(i);
+    out.push_back({pt::templateName(t), pt::templateLabelJa(t)});
+  }
+#endif
+  return out;
+}
+
+devibe::nodes::Node* createEffect([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::Node* parent,
+                                  [[maybe_unused]] const std::string& id, [[maybe_unused]] bool make2D) {
+#if DEVIBE_MODULE_PARTICLES
+  namespace pt = devibe::particles;
+  const pt::Template t = pt::templateFromName(id);
+  if (t == pt::Template::None) return nullptr;
+  return pt::createEffect(tree, parent, t, make2D);
+#else
+  return nullptr;
+#endif
+}
+
+void nodeCreated([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::Node& node) {
+#if DEVIBE_MODULE_PARTICLES
+  // a bare particle system would show nothing: give it a first emitter (the default: a small fountain)
+  if (devibe::particles::isSystem(node)) {
+    bool hasEmitter = false;
+    for (const auto& c : node.children()) hasEmitter = hasEmitter || devibe::particles::isEmitter(*c);
+    if (!hasEmitter) tree.create(devibe::particles::is2D(node) ? "ParticleEmitter2D" : "ParticleEmitter3D", &node, "Emitter");
+  }
+#endif
+}
+
 // ---------------------------------------------------------------- editor screens of the modules
 
-bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] bool ja) {
+bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] bool ja) {
   bool done = false;
+#if DEVIBE_MODULE_PARTICLES
+  done |= detail::particlesInspector(node, tree, ja);
+#endif
 #if DEVIBE_MODULE_COLLISION
   done |= detail::collisionInspector(node, ja);
 #endif

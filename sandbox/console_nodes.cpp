@@ -309,6 +309,56 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     print("プレイヤー: " + where.str());
     return true;
   }
+  // ---- particles (docs/particles.md)
+  // effect 名前 [親のパス] [2d]: a ready-made particle effect
+  if (c == "effect") {
+    if (a.size() < 2) return fail("使い方: effect 名前 [親のパス] [2d]（名前: Fountain Fire Smoke Sparks Rain Snow Magic Explosion Fireflies）");
+    const bool make2D = a.back() == "2d";
+    nodes::Node* parent = a.size() >= 3 && a[2] != "2d" ? nodeAt(a[2]) : &ed.tree_.root();
+    if (!parent) return fail("親が見つかりません: " + a[2]);
+    nodes::Node* n = sandbox_modules::createEffect(ed.tree_, parent, a[1], make2D);
+    if (!n) return fail("そのエフェクトはありません: " + a[1] + "（particles モジュールが要ります）");
+    ed.selectNode(n->id());
+    finish();
+    print("足しました: " + n->path());
+    return true;
+  }
+  if (c == "particles") {
+    if (a.size() >= 2 && a[1] == "check") {  // does the GPU move particles like the CPU reference?
+      const std::string error = sandbox_modules::particlesSelfCheck();
+      if (!error.empty()) return fail(error);
+      print("OK: GPU の計算は CPU の計算と同じ結果でした");
+      return true;
+    }
+    if (a.size() >= 3 && a[1] == "restart") {
+      nodes::Node* n = nodeAt(a[2]);
+      if (!n || !sandbox_modules::particlesRestart(ed.tree_, n->id())) return fail("パーティクルシステムではありません: " + a[2]);
+      print("はじめから出し直します: " + n->path());
+      return true;
+    }
+    if (a.size() < 2) return fail("使い方: particles パス（エミッター）/ particles restart パス（システム）/ particles check");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    const sandbox_modules::ParticleStats s = sandbox_modules::particlesStats(n->id());
+    if (!s.known) return fail(a[1] + " は動いているエミッターではありません");
+    std::ostringstream text;
+    text << n->path() << ": 生きている粒 " << s.alive << " / " << s.capacity;
+    if (s.alive > 0) text << "  真ん中 " << s.center.x << " " << s.center.y << " " << s.center.z << "  高さ " << s.lowest.y << " 〜 " << s.highest.y;
+    print(text.str());
+    return true;
+  }
+  // expect particles パス 最小 [最大]: how many particles of the emitter are alive
+  if (c == "expect" && a.size() >= 4 && a[1] == "particles") {
+    nodes::Node* n = nodeAt(a[2]);
+    if (!n) return fail("見つかりません: " + a[2]);
+    const sandbox_modules::ParticleStats s = sandbox_modules::particlesStats(n->id());
+    if (!s.known) return fail(a[2] + " は動いているエミッターではありません");
+    const int lo = std::atoi(a[3].c_str()), hi = a.size() >= 5 ? std::atoi(a[4].c_str()) : 1 << 30;
+    if (s.alive < lo || s.alive > hi)
+      return fail(n->path() + " の生きている粒は " + std::to_string(s.alive) + " 個（期待 " + a[3] + (a.size() >= 5 ? " 〜 " + a[4] : " 以上") + "）");
+    print("OK: " + n->path() + " の生きている粒は " + std::to_string(s.alive) + " 個");
+    return true;
+  }
   // ---- collision (docs/collision.md)
   if (c == "collision") {
     // "collision show on/off": the shapes as lines in the view. Otherwise: how many shapes there are.

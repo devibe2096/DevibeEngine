@@ -16,4 +16,9 @@ bool collisionInspector(devibe::nodes::Node& node, bool ja);
 void collisionSettings(bool* open, bool ja, const std::string& projectDir);
 #endif
 
+#if DEVIBE_MODULE_PARTICLES
+// For a particle system or emitter: play again from the start, and how many particles are alive.
+bool particlesInspector(devibe::nodes::Node& node, const devibe::nodes::SceneTree& tree, bool ja);
+#endif
+
 }  // namespace sandbox_modules::detail

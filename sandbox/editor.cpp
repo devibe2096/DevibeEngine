@@ -71,6 +71,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
     : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(engineRoot)), project_(std::move(project)) {
   sandbox_modules::registerAll();  // 2D / UI node classes (optional modules)
   sandbox_modules::collisionLoadSettings(toUtf8(project_.dir));  // the project's own collision channels and presets
+  sandbox_modules::particlesInit(renderer_, toUtf8(project_.dir));
   sceneDir_ = project_.scenesDir();
   assets_ = scene::createSceneAssets(renderer_);
   scene::createGround(reg_, assets_);
@@ -88,6 +89,10 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   fast_->load();
   files_->load();
   loadPrefs();
+}
+
+Editor::~Editor() {
+  sandbox_modules::particlesShutdown();  // its GPU buffers go while the renderer is still there
 }
 
 void Editor::requestOpenScene(const fs::path& path, bool play) {
@@ -570,6 +575,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
     sandbox_modules::collisionReset();  // overlaps start fresh: what already touches "begins" on the first frame
     sandbox_modules::collisionSync(tree_);
+    sandbox_modules::particlesStart();  // effects with autoplay begin from nothing
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
@@ -658,6 +664,8 @@ void Editor::update(float dt) {
   } else {
     updateEdit(dt);
   }
+  // particle effects: the game's in play, a running preview while editing
+  sandbox_modules::particlesUpdate(tree_, dt, mode_ == Mode::Edit);
 
   scene::syncSceneObjects(reg_, mode_ == Mode::Edit ? selected_ : ecs::kNullEntity, time_);
 }
@@ -995,6 +1003,7 @@ void Editor::render() {
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
   if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
+  sandbox_modules::particlesDraw3D(tree_);
   if (mode_ == Mode::Play) {
     renderCanvas(fbw, fbh);  // 2D nodes and game UI of the scene tree
     hud_.layout(glm::vec2{static_cast<float>(fbw), static_cast<float>(fbh)}, uiCatalog_, &uiFont_);

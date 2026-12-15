@@ -24,6 +24,7 @@
 #include "devibe/ui/theme.h"
 #include "devibe/version.h"
 #include "editor.h"
+#include "modules.h"
 #include "os_open.h"
 
 namespace devibe::app {
@@ -60,6 +61,7 @@ struct PlaceEntry {
   bool isKind = false;
   PrefabKind kind = PrefabKind::Cube;
   std::string cls;
+  std::string effect;  // a ready-made particle effect (a template id)
   int number = 0;  // 1..9: the number key that picks it (palette kinds)
 };
 
@@ -122,6 +124,16 @@ std::vector<PlaceEntry> placeEntries() {
     e.hint = c->descriptionJa;
     e.category = categoryOfClass(*c);
     e.color = colorOfCategory(e.category);
+    out.push_back(std::move(e));
+  }
+  for (const sandbox_modules::EffectTemplate& t : sandbox_modules::effectTemplates()) {
+    PlaceEntry e;
+    e.effect = t.id;
+    e.labelJa = "エフェクト: " + t.labelJa;
+    e.labelEn = "Effect: " + t.id;
+    e.hint = "出来合いのパーティクル（子のエミッターで調整できる）";
+    e.category = kEffects;
+    e.color = ui::assetColor(ui::AssetColor::Particle);
     out.push_back(std::move(e));
   }
   return out;
@@ -191,6 +203,20 @@ nodes::Node* Editor::addNodeOfClass(const std::string& type) {
   return n;
 }
 
+nodes::Node* Editor::addEffect(const std::string& id) {
+  nodes::Node* parent = tree_.find(selNode_);
+  if (!parent) parent = &tree_.root();
+  nodes::Node* n = sandbox_modules::createEffect(tree_, parent, id, view2D_ || is2DScene());
+  if (!n) return nullptr;
+  initNewNode(*n);
+  world_.push(reg_, assets_, tree_);
+  selectNode(n->id());
+  tool_ = Tool::Select;
+  commitEdit();
+  setStatus(n->name() + " を足しました（子のエミッターを選ぶと、インスペクターで調整できます）");
+  return n;
+}
+
 void Editor::quickAddMenu(bool ja) {
   const std::vector<PlaceEntry> entries = placeEntries();
   for (int cat = kBasic; cat < kCategoryCount; ++cat) {
@@ -201,9 +227,12 @@ void Editor::quickAddMenu(bool ja) {
     for (const PlaceEntry& e : entries) {
       if (e.category != cat) continue;
       ui::colorChip(e.color);
-      const std::string label = (ja ? e.labelJa : e.labelEn) + "##" + (e.isKind ? std::string("k") + std::to_string(static_cast<int>(e.kind)) : e.cls);
+      const std::string label = (ja ? e.labelJa : e.labelEn) + "##" +
+                                (e.isKind ? std::string("k") + std::to_string(static_cast<int>(e.kind)) : !e.effect.empty() ? "fx" + e.effect : e.cls);
       if (ImGui::MenuItem(label.c_str(), e.isKind && e.number <= 9 ? std::to_string(e.number).c_str() : nullptr)) {
-        if (e.isKind) {
+        if (!e.effect.empty()) {
+          addEffect(e.effect);
+        } else if (e.isKind) {
           setView2D(false);
           setPlaceKind(e.kind);
           setStatus("ビューをクリックして置きます（Esc でやめる）");
@@ -664,7 +693,9 @@ void Editor::drawPlacePanel(bool ja) {
     const bool active = e.isKind && tool_ == Tool::Place && placeKind_ == e.kind;
     const std::string label = ja ? e.labelJa : e.labelEn;
     if (ImGui::Selectable(label.c_str(), active, ImGuiSelectableFlags_None, ImVec2{0, ImGui::GetFrameHeight()})) {
-      if (e.isKind) {
+      if (!e.effect.empty()) {
+        addEffect(e.effect);
+      } else if (e.isKind) {
         setView2D(false);
         setPlaceKind(e.kind);
       } else {

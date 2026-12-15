@@ -20,6 +20,7 @@
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
 #include "editor.h"
+#include "modules.h"
 
 namespace devibe::app {
 
@@ -116,6 +117,7 @@ void Editor::initNewNode(nodes::Node& n) {
     }
   }
   if (initNodeHook_) initNodeHook_(n);  // modules (2D, UI) place their nodes
+  sandbox_modules::nodeCreated(tree_, n);  // modules complete their nodes (a particle system gets its first emitter)
 }
 
 // ---------------------------------------------------------------- the dock

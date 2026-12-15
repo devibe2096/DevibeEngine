@@ -10,6 +10,7 @@
 | ui | `DEVIBE_MODULE_UI` | Control・ColorRect・Panel・Label・Button・CheckBox・TextureRect・ProgressBar、VBox/HBox/Grid/Margin/Center/PanelContainer、アンカーのプリセット（`engine/modules/ui`） | なし |
 | animation | `DEVIBE_MODULE_ANIMATION` | Timer・PropertyTween（`engine/modules/animation`） | なし |
 | audio | `DEVIBE_MODULE_AUDIO` | AudioStreamPlayer・AudioStreamPlayer3D（`engine/modules/audio`）。外すと miniaudio もダウンロードしない | なし |
+| particles | `DEVIBE_MODULE_PARTICLES` | GPU パーティクル（Niagara 風）。ParticleSystem3D / 2D と ParticleEmitter3D / 2D、テンプレート（`engine/modules/particles`、[particles.md](particles.md)） | なし |
 | collision | `DEVIBE_MODULE_COLLISION` | 当たり判定（Unreal と同じチャンネル・応答・プリセット）。BoxCollision3D など 3D・2D の形のノード、トレース、イベント（`engine/modules/collision`、[collision.md](collision.md)） | なし |
 
 ## 外し方

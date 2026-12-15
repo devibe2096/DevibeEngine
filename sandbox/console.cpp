@@ -124,6 +124,9 @@ constexpr const char* kHelp =
     "  events                     このプレイで起きた当たり判定のイベント（BeginOverlap など）\n"
     "  expect trace ... チャンネル パス|none / expect overlap A B [false] / expect event 文字...   （テスト用）\n"
     "  player X Y Z               プレイヤーを動かす（プレイ中。壁には止められる）\n"
+    "  effect 名前 [親] [2d]      出来合いのパーティクル（Fountain Fire Smoke Sparks Rain Snow Magic Explosion Fireflies）\n"
+    "  particles パス / particles restart パス / particles check   エミッターの粒の数 / 出し直す / GPU の計算の確かめ\n"
+    "  expect particles パス 最小 [最大]   （テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

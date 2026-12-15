@@ -52,6 +52,7 @@ class Editor {
  public:
   Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
          std::filesystem::path engineRoot, project::Project project);
+  ~Editor();
 
   const project::Project& project() const { return project_; }
   // True after "switch project" was pressed: the program goes back to the project list.
@@ -142,6 +143,7 @@ class Editor {
   void drawPlacePanel(bool ja);       // "Place Actors": everything that can be put into the scene
   void quickAddMenu(bool ja);         // the same list as a menu (the toolbar's "+ Add")
   nodes::Node* addNodeOfClass(const std::string& type);  // like the add-node window: child of the selection
+  nodes::Node* addEffect(const std::string& id);         // a ready-made particle effect ("Fire", "Rain" ...)
   void loadPrefs();
   void savePrefs() const;
   Layout layout_ = Layout::Godot;

@@ -133,6 +133,17 @@ function(devibe_module_test name)
 endfunction()
 
 devibe_module_test(collision)
+devibe_module_test(particles)
+
+# Particle effects (particles module): the GPU's simulation step gives the same particles as the CPU
+# reference; ready-made effects come alive in the editor's preview and in play; a one-shot effect ends;
+# 2D effects run on the canvas; save and open keeps the emitters.
+if(DEVIBE_MODULE_PARTICLES)
+  add_test(NAME sandbox_particles
+           COMMAND DevibeSandbox --new --run
+                   "modules; particles check; effect Fountain; set Scene/Fountain position 2 0 2; frames 60; expect particles Scene/Fountain/Emitter 200; particles Scene/Fountain/Emitter; effect Fire; frames 30; expect particles Scene/Fire/Flames 50; expect particles Scene/Fire/Smoke 3; add ParticleSystem3D Scene Plain; expect nodes 53; frames 20; expect particles Scene/Plain/Emitter 30; set Scene/Plain/Emitter template 6; frames 20; expect particles Scene/Plain/Emitter 20; set Scene/Plain/Emitter spawn_rate 0; frames 600; expect particles Scene/Plain/Emitter 0 0; save ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; play; frames 5; expect particles Scene/Fountain/Emitter 1 60; frames 60; expect particles Scene/Fountain/Emitter 200; effect Explosion; frames 3; expect particles Scene/Explosion/Flash 400; frames 240; expect particles Scene/Explosion/Flash 0 0; particles restart Scene/Explosion; frames 3; expect particles Scene/Explosion/Flash 400; edit; expect nodes 53; new 2d; effect Snow Scene 2d; frames 30; expect particles Scene/Snow/Flakes 100; play; frames 20; expect particles Scene/Snow/Flakes 100; edit; new; open ${CMAKE_CURRENT_BINARY_DIR}/particles_test.scene.json; expect prop Scene/Fire/Smoke sprite 3; frames 30; expect particles Scene/Fire/Flames 50")
+  set_tests_properties(sandbox_particles PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()
 
 # Collision in the editor and in play (collision module): an invisible wall blocks the Camera channel
 # but not Visibility, a trace from above finds the top block, the player is stopped by the wall, and

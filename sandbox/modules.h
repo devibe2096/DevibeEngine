@@ -10,6 +10,10 @@
 
 #include "devibe/nodes/node.h"
 
+namespace devibe::render {
+class Renderer;
+}
+
 namespace sandbox_modules {
 
 // Registers the node classes of every built module (call once, before loading scenes).
@@ -75,10 +79,38 @@ TraceResult collisionTrace(glm::vec3 start, glm::vec3 end, const std::string& ch
 int collisionOverlapping(devibe::nodes::NodeId a, devibe::nodes::NodeId b);
 int collisionBodyCount();
 
+// ---- particles (particles module): effects on the GPU, like Niagara (docs/particles.md)
+void particlesInit(devibe::render::Renderer& renderer, const std::string& projectDir);
+void particlesShutdown();  // before the renderer goes away
+void particlesStart();     // play begins: every system starts fresh
+// One step of every emitter. preview: the editor (every system runs; one-shot effects repeat).
+void particlesUpdate(const devibe::nodes::SceneTree& tree, float dt, bool preview);
+void particlesDraw3D(const devibe::nodes::SceneTree& tree);
+// The 2D ones. front: those drawn over the 2D nodes (call after the canvas) or under them (before).
+void particlesDraw2D(const devibe::nodes::SceneTree& tree, const glm::mat3& canvasToFramebuffer, bool front);
+bool particlesRestart(const devibe::nodes::SceneTree& tree, devibe::nodes::NodeId system);
+struct ParticleStats {
+  bool known = false;  // false: not an emitter that is running
+  int alive = 0, capacity = 0;
+  glm::vec3 center{0.0f}, lowest{0.0f}, highest{0.0f};  // of the living particles
+};
+ParticleStats particlesStats(devibe::nodes::NodeId emitter);  // reads the GPU back: slow
+// Checks that the GPU moves particles like the CPU reference. Empty text: they match.
+std::string particlesSelfCheck();
+// Ready-made effects (templates): "Fountain", "Fire" ...
+struct EffectTemplate {
+  std::string id, labelJa;
+};
+std::vector<EffectTemplate> effectTemplates();
+devibe::nodes::Node* createEffect(devibe::nodes::SceneTree& tree, devibe::nodes::Node* parent, const std::string& id, bool make2D);
+
+// A fresh node from "add node": modules complete it (a particle system gets its first emitter).
+void nodeCreated(devibe::nodes::SceneTree& tree, devibe::nodes::Node& node);
+
 // ---- editor screens of the modules (each in sandbox/<module>_editor.cpp, empty when the module is off)
 // More controls for the selected node, under its properties in the inspector (e.g. the collision
 // answers per channel). True when an edit finished (one undo step).
-bool inspectorExtras(devibe::nodes::Node& node, bool ja);
+bool inspectorExtras(devibe::nodes::Node& node, const devibe::nodes::SceneTree& tree, bool ja);
 // Project settings > Collision: the channels and presets of the project.
 void collisionSettingsWindow(bool* open, bool ja, const std::string& projectDir);
 
