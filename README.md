@@ -96,7 +96,7 @@ engine/
   src/platform/                    ウィンドウとキーボード（GLFW）
   include/devibe/nodes/             ノードの木（Godot 風）・種類とプロパティの一覧（ClassDB）・2D/UI の描く順番
   include/devibe/scene/node_world.h ノードの木と 3D の世界（ECS）をつなぐ
-engine/modules/                    外せる機能（2d・ui・animation）。外し方は docs/modules.md
+engine/modules/                    外せる機能（2d・ui・animation・audio）。外し方は docs/modules.md
 sandbox/editor.cpp                 シーンエディタ（配置ツール・保存）
 sandbox/scene_dock.cpp, inspector.cpp  シーンドックとインスペクター
 sandbox/view_nav.cpp, view_2d.cpp  3D ビューのカメラ（Godot 風）と 2D ビュー
@@ -127,4 +127,4 @@ tests/                             自動テスト（CTest）
 
 ## 使っているライブラリ（自動ダウンロード、バージョン固定）
 
-GLFW 3.4 / GLM 1.0.3 / Dear ImGui 1.93.1 (docking) / stb / nlohmann/json 3.12.0
+GLFW 3.4 / GLM 1.0.3 / Dear ImGui 1.93.1 (docking) / stb / nlohmann/json 3.12.0 / miniaudio 0.11.26（音のモジュール）

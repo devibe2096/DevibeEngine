@@ -561,11 +561,13 @@ void Editor::setMode(Mode mode) {
     hud_.visible = true;
     sandbox_modules::resetUi();
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
+    sandbox_modules::audioStart(tree_);  // sounds with autoplay
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
     // back to editing: everything returns to where it was placed
     sandbox_modules::animStop();
+    sandbox_modules::audioStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -631,6 +633,7 @@ void Editor::update(float dt) {
     bool animated = false;
     for (const std::string& e : sandbox_modules::animStep(tree_, dt, animated)) std::printf("[Anim] %s\n", e.c_str());
     if (animated) world_.push(reg_, assets_, tree_);  // tweens on 3D nodes move them in the world
+    sandbox_modules::audioUpdate(tree_, camera_.position(), camera_.target - camera_.position());  // the camera hears
     updatePlay(dt);
   } else {
     updateEdit(dt);

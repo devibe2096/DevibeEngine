@@ -9,6 +9,11 @@
 #if DEVIBE_MODULE_ANIMATION
 #include "devibe/anim/animation.h"
 #endif
+#if DEVIBE_MODULE_AUDIO
+#include <memory>
+
+#include "devibe/audio/audio.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -22,6 +27,9 @@ void registerAll() {
 #if DEVIBE_MODULE_ANIMATION
   devibe::anim::registerModule();
 #endif
+#if DEVIBE_MODULE_AUDIO
+  devibe::audio::registerModule();
+#endif
 }
 
 std::vector<std::string> enabledNames() {
@@ -34,6 +42,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_ANIMATION
   out.emplace_back("animation");
+#endif
+#if DEVIBE_MODULE_AUDIO
+  out.emplace_back("audio");
 #endif
   return out;
 }
@@ -102,6 +113,63 @@ void animStop() {
 #if DEVIBE_MODULE_ANIMATION
   animator().stop();
 #endif
+}
+
+#if DEVIBE_MODULE_AUDIO
+namespace {
+std::unique_ptr<devibe::audio::AudioPlayer>& audioPlayer() {
+  static std::unique_ptr<devibe::audio::AudioPlayer> p;
+  return p;
+}
+}  // namespace
+#endif
+
+void audioInit([[maybe_unused]] bool silent, [[maybe_unused]] const std::string& projectDir) {
+#if DEVIBE_MODULE_AUDIO
+  auto& p = audioPlayer();
+  if (!p) p = std::make_unique<devibe::audio::AudioPlayer>(silent);
+  p->setRoot(projectDir);
+#endif
+}
+
+void audioStart([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) p->start(tree);
+#endif
+}
+
+void audioUpdate([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] glm::vec3 listenerPos,
+                 [[maybe_unused]] glm::vec3 listenerForward) {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) p->update(tree, listenerPos, listenerForward);
+#endif
+}
+
+void audioStop() {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) p->stopAll();
+#endif
+}
+
+bool audioPlay([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId id) {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) return p->play(tree, id);
+#endif
+  return false;
+}
+
+bool audioPlaying([[maybe_unused]] devibe::nodes::NodeId id) {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) return p->playing(id);
+#endif
+  return false;
+}
+
+std::string audioError() {
+#if DEVIBE_MODULE_AUDIO
+  if (auto& p = audioPlayer()) return p->lastError();
+#endif
+  return {};
 }
 
 }  // namespace sandbox_modules

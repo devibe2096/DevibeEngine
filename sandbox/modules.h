@@ -34,4 +34,13 @@ void animStart(devibe::nodes::SceneTree& tree);
 std::vector<std::string> animStep(devibe::nodes::SceneTree& tree, float dt, bool& changed);
 void animStop();
 
+// Sound in play (audio module). silent: hidden runs never reach the speakers.
+void audioInit(bool silent, const std::string& projectDir);
+void audioStart(devibe::nodes::SceneTree& tree);
+void audioUpdate(const devibe::nodes::SceneTree& tree, glm::vec3 listenerPos, glm::vec3 listenerForward);
+void audioStop();
+bool audioPlay(devibe::nodes::SceneTree& tree, devibe::nodes::NodeId id);
+bool audioPlaying(devibe::nodes::NodeId id);
+std::string audioError();
+
 }  // namespace sandbox_modules

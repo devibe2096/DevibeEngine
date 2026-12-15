@@ -116,6 +116,7 @@ constexpr const char* kHelp =
     "  expect rect パス x y 幅 高さ   （テスト用）\n"
     "  uiclick パス               プレイ中に UI のボタンを押す\n"
     "  modules                    入っているモジュール（2d, ui ...）\n"
+    "  sound パス / expect playing パス [false]   音を鳴らす / 鳴っているか（テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

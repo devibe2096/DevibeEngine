@@ -65,6 +65,7 @@
 #include "devibe/scene/scene_world.h"
 #include "devibe/ui/imgui_layer.h"
 #include "editor.h"
+#include "modules.h"
 #include "os_open.h"
 #include "splash.h"
 #include "project_browser.h"
@@ -537,6 +538,8 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   auto* window = &window_;
   auto* renderer = &renderer_;
   app::Editor editor(*window, *renderer, imgui, root, proj);
+  // sound: hidden runs and timed runs (tests, the AI) mix silently, never to R's speakers
+  sandbox_modules::audioInit(opt.hidden || opt.frames >= 0, toUtf8String(proj.dir));
   const fs::path mainScene = proj.path(proj.mainScene);
   std::error_code ec;
   if (!opt.scene.empty()) {

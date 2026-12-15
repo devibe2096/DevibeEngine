@@ -316,3 +316,68 @@ TEST_CASE(anim_timer_and_tween) {
   CHECK(near(tree.findByPath("Ghost")->getColor("modulate").a, 0.5f));
 }
 #endif
+
+#if DEVIBE_MODULE_AUDIO
+#include <fstream>
+#include <vector>
+
+#include "devibe/audio/audio.h"
+
+namespace {
+// A short 440 Hz beep as a 16-bit mono WAV (so the test needs no sound files).
+std::string writeBeep() {
+  const std::string path = std::string(DEVIBE_BINARY_DIR) + "/test_beep.wav";
+  const int rate = 22050, n = rate / 2;
+  std::vector<short> s(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) s[static_cast<std::size_t>(i)] = static_cast<short>(12000 * std::sin(2.0 * 3.14159265 * 440.0 * i / rate));
+  std::ofstream f(path, std::ios::binary);
+  if (!f) return {};
+  auto u32 = [&](unsigned v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+  auto u16 = [&](unsigned short v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+  const unsigned bytes = static_cast<unsigned>(n * 2);
+  f.write("RIFF", 4); u32(36 + bytes); f.write("WAVEfmt ", 8);
+  u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+  f.write("data", 4); u32(bytes);
+  f.write(reinterpret_cast<const char*>(s.data()), static_cast<std::streamsize>(s.size() * 2));
+  return path;
+}
+}  // namespace
+
+TEST_CASE(audio_plays_and_fades_with_distance) {
+  devibe::audio::registerModule();
+  CHECK(ClassDB::instance().isA("AudioStreamPlayer3D", "Node3D"));
+  const std::string beep = writeBeep();
+  CHECK(!beep.empty());
+  SceneTree tree("Node3D", "World");
+  Node* bgm = tree.create("AudioStreamPlayer", &tree.root(), "Bgm");
+  bgm->set("stream", beep);
+  bgm->set("autoplay", true);
+  Node* near3d = tree.create("AudioStreamPlayer3D", &tree.root(), "Near");
+  near3d->set("stream", beep);
+  devibe::audio::AudioPlayer player(true);  // silent mixer
+  CHECK(player.ready());
+  player.start(tree);
+  CHECK(player.playing(bgm->id()));
+  CHECK(!player.playing(near3d->id()));  // no autoplay
+  player.update(tree, glm::vec3{0.0f}, glm::vec3{0, 0, -1});
+  CHECK(player.mixForTest(2048) > 0.1f);
+  player.stopAll();
+  CHECK(player.mixForTest(2048) < 1e-4f);
+  // 3D: near is loud, far is quiet
+  near3d->set("position", glm::vec3{0, 0, -2});
+  CHECK(player.play(tree, near3d->id()));
+  player.update(tree, glm::vec3{0.0f}, glm::vec3{0, 0, -1});
+  const float loud = player.mixForTest(2048);
+  near3d->set("position", glm::vec3{0, 0, -40});
+  player.update(tree, glm::vec3{0.0f}, glm::vec3{0, 0, -1});
+  player.mixForTest(4096);  // let the volume settle
+  const float quiet = player.mixForTest(2048);
+  CHECK(loud > 0.05f);
+  CHECK(quiet < loud * 0.5f);
+  // a missing file is refused politely
+  Node* bad = tree.create("AudioStreamPlayer", &tree.root(), "Bad");
+  bad->set("stream", "no_such_file.wav");
+  CHECK(!player.play(tree, bad->id()));
+  CHECK(!player.lastError().empty());
+}
+#endif

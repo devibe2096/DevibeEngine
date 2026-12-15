@@ -9,6 +9,7 @@
 | 2d | `DEVIBE_MODULE_2D` | Sprite2D・Polygon2D・Marker2D・Camera2D（`engine/modules/2d`） | なし |
 | ui | `DEVIBE_MODULE_UI` | Control・ColorRect・Panel・Label・Button・CheckBox・TextureRect・ProgressBar、VBox/HBox/Grid/Margin/Center/PanelContainer、アンカーのプリセット（`engine/modules/ui`） | なし |
 | animation | `DEVIBE_MODULE_ANIMATION` | Timer・PropertyTween（`engine/modules/animation`） | なし |
+| audio | `DEVIBE_MODULE_AUDIO` | AudioStreamPlayer・AudioStreamPlayer3D（`engine/modules/audio`）。外すと miniaudio もダウンロードしない | なし |
 
 ## 外し方
 
@@ -16,14 +17,14 @@
 cmake --preset default -DDEVIBE_MODULE_UI=OFF
 ```
 
-2D を外すなら `-DDEVIBE_MODULE_2D=OFF`、アニメーションなら `-DDEVIBE_MODULE_ANIMATION=OFF`。戻すときは `=ON` で同じコマンド。
+2D を外すなら `-DDEVIBE_MODULE_2D=OFF`、アニメーションなら `-DDEVIBE_MODULE_ANIMATION=OFF`、音なら `-DDEVIBE_MODULE_AUDIO=OFF`。戻すときは `=ON` で同じコマンド。
 
 外したときに起きること:
 
 - そのモジュールのライブラリ（`devibe_mod_<名前>`）は作られず、どこにもリンクされない
 - エディターの「ノードを追加」にその種類が出なくなる
 - そのモジュールのノードを含むシーンを開いても、**ノードとプロパティは消えずに残る**（知らない種類として表示だけ）。モジュールを戻せばそのまま使える
-- テスト `modules` は残ったモジュールの分だけ動く。`sandbox_ui` は ui と 2d が両方あるときだけ、`sandbox_anim` は animation があるときだけ
+- テスト `modules` は残ったモジュールの分だけ動く。`sandbox_ui` は ui と 2d が両方あるときだけ、`sandbox_anim` は animation、`sandbox_audio` は audio があるときだけ
 
 ## しくみ
 

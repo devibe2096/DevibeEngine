@@ -268,6 +268,26 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     for (const std::string& name : clicked) print("押されました: " + name);
     return true;
   }
+  if (c == "sound") {
+    if (a.size() < 2) return fail("使い方: sound パス（音のノードを鳴らす）");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n) return fail("見つかりません: " + a[1]);
+    if (!sandbox_modules::audioPlay(ed.tree_, n->id())) {
+      const std::string why = sandbox_modules::audioError();
+      return fail("鳴らせませんでした" + (why.empty() ? std::string("（audio モジュールがない・音のノードでない）") : "（" + why + "）"));
+    }
+    print("鳴らしました: " + n->path());
+    return true;
+  }
+  if (c == "expect" && a.size() >= 3 && a[1] == "playing") {
+    nodes::Node* n = nodeAt(a[2]);
+    if (!n) return fail("見つかりません: " + a[2]);
+    const bool want = a.size() < 4 || a[3] != "false";
+    if (sandbox_modules::audioPlaying(n->id()) != want)
+      return fail(n->path() + (want ? " は鳴っていません" : " が鳴っています"));
+    print(std::string("OK: ") + n->path() + (want ? " は鳴っている" : " は鳴っていない"));
+    return true;
+  }
   handled = false;
   return false;
 }

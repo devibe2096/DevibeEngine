@@ -114,6 +114,7 @@ devibe_setup_executable(test_modules)
 set_target_properties(test_modules PROPERTIES FOLDER "Tests")
 add_test(NAME modules COMMAND test_modules)
 set_tests_properties(modules PROPERTIES LABELS "unit" TIMEOUT 60)
+target_compile_definitions(test_modules PRIVATE DEVIBE_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
 # Game UI and 2D nodes in the editor (needs the ui and 2d modules): build a centered menu, check the
 # layout, the 2D view, save / open, then press the button and the checkbox in play.
@@ -130,4 +131,13 @@ if(DEVIBE_MODULE_ANIMATION)
            COMMAND DevibeSandbox --new --run
                    "add MeshInstance3D Scene Box; set Scene/Box position 3 0 3; add PropertyTween Scene/Box Up; set Scene/Box/Up to 3 2 3; set Scene/Box/Up ease 0; add Timer Scene Tick; set Scene/Tick wait_time 0.25; play; frames 30; expect prop Scene/Box position 3 1 3; frames 40; expect prop Scene/Box position 3 2 3; edit; expect prop Scene/Box position 3 0 3")
   set_tests_properties(sandbox_anim PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()
+
+# Sound (audio module): a BGM player with autoplay starts in play and stops when editing again.
+# Hidden runs use a silent mixer, so nothing reaches the speakers.
+if(DEVIBE_MODULE_AUDIO)
+  add_test(NAME sandbox_audio
+           COMMAND DevibeSandbox --new --run
+                   "modules; add AudioStreamPlayer Scene Bgm; set Scene/Bgm stream audio/beep.wav; set Scene/Bgm autoplay true; set Scene/Bgm loop true; add AudioStreamPlayer3D Scene Chime; set Scene/Chime stream audio/beep.wav; play; frames 3; expect playing Scene/Bgm; expect playing Scene/Chime false; sound Scene/Chime; expect playing Scene/Chime; edit; expect playing Scene/Bgm false")
+  set_tests_properties(sandbox_audio PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
