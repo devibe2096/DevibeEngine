@@ -17,6 +17,10 @@ constexpr std::array<PrefabInfo, static_cast<std::size_t>(PrefabKind::Count)> kP
     {PrefabKind::Cylinder, "cylinder", "円柱", "Cylinder", PrefabShape::Cylinder, {1, 1, 1}, {0.45f, 0.78f, 0.76f, 1}, {1, 1}, true},
     {PrefabKind::Sphere, "sphere", "球", "Sphere", PrefabShape::Sphere, {1, 1, 1}, {0.94f, 0.58f, 0.66f, 1}, {1, 1}, true},
     {PrefabKind::Cone, "cone", "円錐", "Cone", PrefabShape::Cone, {1, 1, 1}, {0.66f, 0.58f, 0.90f, 1}, {1, 1}, true},
+    {PrefabKind::DirtBlock, "dirt_block", "土ブロック", "Dirt block", PrefabShape::Box, {1, 1, 1}, kWhite, {1, 1}, true,
+     render::SurfaceMaterial::Dirt},
+    {PrefabKind::GrassBlock, "grass_block", "草ブロック", "Grass block", PrefabShape::Box, {1, 1, 1}, kWhite, {1, 1}, true,
+     render::SurfaceMaterial::Grass},
 }};
 
 }  // namespace

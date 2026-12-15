@@ -8,6 +8,8 @@
 
 #include <glm/glm.hpp>
 
+#include "devibe/render/renderer.h"
+
 namespace devibe::scene {
 
 enum class PrefabKind : std::uint8_t {
@@ -20,6 +22,8 @@ enum class PrefabKind : std::uint8_t {
   Cylinder,
   Sphere,
   Cone,
+  DirtBlock,   // 1 m block whose soil look is drawn by the shader
+  GrassBlock,  // same, with grass on top
   Count
 };
 
@@ -35,6 +39,7 @@ struct PrefabInfo {
   glm::vec4 defaultColor;
   glm::vec2 billboardSize;  // base size in meters for Billboard shapes
   bool inPalette;           // shown in the editor palette
+  render::SurfaceMaterial material = render::SurfaceMaterial::Texture;  // shader-made surface
 };
 
 std::span<const PrefabInfo> allPrefabs();

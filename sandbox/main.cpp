@@ -14,6 +14,7 @@
 //   --recent-file F     keep the recent projects list in F (tests)
 //   --project-list-shot FILE  save the project list screen as PNG and quit
 //   --no-splash         start without the splash screen
+//   --look-at X Z D     point the camera at (X, Z) from D meters away (screenshots)
 //   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
@@ -77,6 +78,8 @@ struct Options {
   bool uiDemo = false;
   bool padDemo = false;
   bool carryDemo = false;
+  bool lookAt = false;
+  float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
   bool noSplash = false;
   std::string project, recentFile, projectBrowserShot;
   std::string splashShot;
@@ -108,6 +111,12 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
     else if (!std::strcmp(a, "--carry-demo")) o.carryDemo = true;
+    else if (!std::strcmp(a, "--look-at")) {  // --look-at X Z DISTANCE
+      o.lookAt = true;
+      o.lookAtX = static_cast<float>(std::atof(next().c_str()));
+      o.lookAtZ = static_cast<float>(std::atof(next().c_str()));
+      o.lookAtDistance = static_cast<float>(std::atof(next().c_str()));
+    }
     else if (!std::strcmp(a, "--no-splash")) o.noSplash = true;
     else if (!std::strcmp(a, "--project")) o.project = next();
     else if (!std::strcmp(a, "--recent-file")) o.recentFile = next();
@@ -346,6 +355,10 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.inputPanel) editor.showInputSettings(true);
+  if (opt.lookAt) {
+    editor.camera().target = {opt.lookAtX, 0.0f, opt.lookAtZ};
+    editor.camera().distance = opt.lookAtDistance;
+  }
   if (opt.lookFrom.size() == 2) editor.lookFromAxis(opt.lookFrom[1] - 'x', opt.lookFrom[0] == '+');
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));

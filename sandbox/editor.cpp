@@ -172,6 +172,13 @@ void Editor::newScene() {
   add(PrefabKind::Cylinder, {-5.0f, 0.0f, 1.5f}, {1.0f, 2.0f, 1.0f});
   add(PrefabKind::Cone, {-2.5f, 0.0f, 3.5f}, {1, 1, 1});
   add(PrefabKind::Character, {2.0f, 0.0f, 3.0f}, {1, 1, 1});
+  // a little hill of soil and grass blocks (the shader draws their look)
+  for (int x = -7; x <= -5; ++x)
+    for (int z = -2; z <= -1; ++z) add(PrefabKind::GrassBlock, {float(x), 0.0f, float(z)}, {1, 1, 1});
+  add(PrefabKind::DirtBlock, {-7.0f, 1.0f, -2.0f}, {1, 1, 1});
+  add(PrefabKind::GrassBlock, {-7.0f, 2.0f, -2.0f}, {1, 1, 1});
+  add(PrefabKind::GrassBlock, {-6.0f, 1.0f, -2.0f}, {1, 1, 1});
+  add(PrefabKind::DirtBlock, {-2.0f, 0.0f, -1.0f}, {1, 1, 1});
 
   scene::loadObjects(reg_, assets_, objs);
   settings_ = scene::SceneSettings{};

@@ -27,7 +27,11 @@ out vec2 vUV;
 out float vDepth;
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec3 vLocal;
+out vec3 vLocalNormal;
 void main() {
+  vLocal = aPosition;
+  vLocalNormal = aNormal;
   vec4 world = uModel * vec4(aPosition, 1.0);
   gl_Position = uViewProjection * world;
   vUV = aUV * uUVScale;
@@ -42,12 +46,49 @@ in vec2 vUV;
 in float vDepth;
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec3 vLocal;
+in vec3 vLocalNormal;
 uniform sampler2D uTexture;
+uniform int uMaterial;  // 0 texture, 1 dirt, 2 grass (see render::SurfaceMaterial)
 uniform vec4 uTint;
 uniform float uAlphaCutoff;
 uniform vec3 uFogColor;
 uniform int uLit;
 out vec4 oColor;
+
+// ---- block surfaces made in the shader: a 16x16 grid of flat-colored "pixels" per face ----
+float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+vec3 dirt(vec3 t) {
+  float h = hash(t);
+  vec3 c = mix(vec3(0.40, 0.27, 0.17), vec3(0.54, 0.38, 0.24), h);
+  if (hash(t + 3.3) < 0.08) c *= 0.72;                                        // dark specks
+  if (hash(t + 7.1) > 0.94) c = vec3(0.47, 0.45, 0.42) * (0.85 + 0.3 * h);   // small stones
+  return c;
+}
+vec3 grass(vec3 t) {
+  float h = hash(t + 11.0);
+  vec3 c = mix(vec3(0.29, 0.53, 0.19), vec3(0.42, 0.68, 0.25), h);
+  if (hash(t + 5.0) > 0.88) c *= 0.80;
+  return c;
+}
+vec3 blockSurface(int material) {
+  vec3 p = vLocal + vec3(0.5, 0.0, 0.5);   // 0..1 inside the block
+  vec3 an = abs(vLocalNormal);
+  float face = vLocalNormal.y > 0.5 ? 0.0 : (vLocalNormal.y < -0.5 ? 1.0 : (an.x > an.z ? 2.0 + step(vLocalNormal.x, 0.0) : 4.0 + step(vLocalNormal.z, 0.0)));
+  vec2 uv = face < 1.5 ? p.xz : (face < 3.5 ? p.zy : p.xy);
+  vec2 texel = floor(clamp(uv, 0.0, 0.9999) * 16.0);
+  vec3 t = vec3(texel, face);
+  if (material == 2) {
+    if (face < 0.5) return grass(t);
+    if (face > 1.5) {
+      float fromTop = 15.0 - texel.y;
+      float edge = 2.0 + floor(hash(vec3(texel.x, 0.0, face)) * 3.0);   // ragged edge, 2..4 pixels
+      if (fromTop < edge) return grass(t) * 0.92;
+    }
+  }
+  return dirt(t);
+}
+
 void main() {
   vec4 c;
   if (uLit == 1) {
@@ -55,7 +96,7 @@ void main() {
     vec3 an = abs(n);
     vec2 uv = (an.y >= an.x && an.y >= an.z) ? vWorldPos.xz
             : (an.x >= an.z ? vWorldPos.zy : vWorldPos.xy);
-    c = texture(uTexture, uv) * uTint;
+    c = (uMaterial == 0 ? texture(uTexture, uv) : vec4(blockSurface(uMaterial), 1.0)) * uTint;
     float sun = max(dot(n, normalize(vec3(0.45, 0.85, 0.30))), 0.0);
     c.rgb *= 0.50 + 0.42 * sun + 0.10 * n.y;
   } else {
@@ -168,6 +209,7 @@ class OpenGLRenderer final : public Renderer {
     uAlphaCutoff_ = GetUniformLocation(program_, "uAlphaCutoff");
     uFogColor_ = GetUniformLocation(program_, "uFogColor");
     uLit_ = GetUniformLocation(program_, "uLit");
+    uMaterial_ = GetUniformLocation(program_, "uMaterial");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
 
@@ -405,6 +447,7 @@ class OpenGLRenderer final : public Renderer {
     Uniform2fv(uUVScale_, 1, glm::value_ptr(item.uvScale));
     Uniform4fv(uTint_, 1, glm::value_ptr(item.tint));
     Uniform1i(uLit_, item.lit ? 1 : 0);
+    Uniform1i(uMaterial_, item.lit ? static_cast<int>(item.material) : 0);
     BindVertexArray(m.vao);
     DrawElements(kTriangles, m.indexCount, kUnsignedInt, nullptr);
     ++drawCalls_;
@@ -413,7 +456,7 @@ class OpenGLRenderer final : public Renderer {
   bool loaded_ = false;
   GLuint program_ = 0;
   GLint uViewProjection_ = -1, uModel_ = -1, uUVScale_ = -1, uTint_ = -1, uAlphaCutoff_ = -1,
-        uFogColor_ = -1, uLit_ = -1;
+        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1;
   std::vector<GLMesh> meshes_;
   std::vector<GLuint> textures_;
   std::vector<DrawItem> items_;

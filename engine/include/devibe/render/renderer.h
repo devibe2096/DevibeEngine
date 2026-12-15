@@ -48,6 +48,13 @@ enum class BlendMode : std::uint8_t {
   Alpha,   // see-through (soft shadows); drawn after all Cutout items
 };
 
+// Surfaces whose look is computed in the shader (no picture files): 16x16 "pixels" per block face.
+enum class SurfaceMaterial : std::uint8_t {
+  Texture,  // the item's texture
+  Dirt,     // brown soil with darker specks and small stones
+  Grass,    // green top; soil sides with a ragged green edge along the top
+};
+
 struct DrawItem {
   MeshHandle mesh;
   TextureHandle texture;
@@ -58,6 +65,8 @@ struct DrawItem {
   // Lit: shaded by a sun light, and the texture is laid on in world space (1 texture repeat
   // per meter), so prototype blocks show a steady 1 m grid however they are scaled.
   bool lit = false;
+  // Lit items only: a surface drawn by the shader itself instead of the texture.
+  SurfaceMaterial material = SurfaceMaterial::Texture;
 };
 
 // ---- 2D overlay (screen space) ----

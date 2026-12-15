@@ -270,6 +270,7 @@ void renderShapesSystem(ecs::Registry& registry, render::Renderer& renderer, con
     item.model = shapeModelMatrix(t.position, o.yawDeg, o.scale);
     item.tint = e == highlighted ? highlightTint(o.color, time) : o.color;
     item.lit = true;
+    item.material = prefabInfo(o.kind).material;
     renderer.submit(item);
   });
 }
@@ -309,6 +310,7 @@ void renderGhost(render::Renderer& renderer, const SceneAssets& assets, float ca
     item.texture = assets.grid;
     item.model = shapeModelMatrix(ghost.position, ghost.yawDeg, ghost.scale);
     item.lit = true;
+    item.material = info.material;
   }
   renderer.submit(item);
 }
