@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "devibe/core/image_io.h"
+#include "internal.h"
 
 namespace devibe::packaging {
 
@@ -22,11 +23,6 @@ std::string pathToUtf8(const fs::path& path) {
 }
 
 namespace {
-
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 bool readAll(const fs::path& p, std::string& out) {
   std::ifstream f(p, std::ios::binary);

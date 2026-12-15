@@ -8,16 +8,9 @@
 #include <imgui.h>
 
 #include "devibe/input/gamepad_sdl.h"
+#include "text_util.h"
 
 namespace devibe::app {
-
-namespace {
-std::string toUtf8(const std::filesystem::path& p) {
-  const std::u8string s = p.u8string();
-  return std::string(s.begin(), s.end());
-}
-const char* T(bool ja, const char* j, const char* e) { return ja ? j : e; }
-}  // namespace
 
 GameInput::GameInput(std::filesystem::path settingsFile) : file_(std::move(settingsFile)) {
   map_ = input::ActionMap::defaults();

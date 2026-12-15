@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "internal.h"
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -39,14 +41,6 @@ std::u16string utf16(const std::string& utf8) {
   return out;
 }
 
-void put16(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  v.push_back(static_cast<std::uint8_t>(x & 0xFF));
-  v.push_back(static_cast<std::uint8_t>((x >> 8) & 0xFF));
-}
-void put32(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  put16(v, x & 0xFFFF);
-  put16(v, x >> 16);
-}
 void pad4(std::vector<std::uint8_t>& v) {
   while (v.size() % 4) v.push_back(0);
 }

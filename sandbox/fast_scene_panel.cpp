@@ -8,18 +8,13 @@
 #include "devibe/core/image_io.h"
 #include "editor.h"
 #include "os_open.h"
+#include "text_util.h"
 
 namespace devibe::app {
 
 namespace fs = std::filesystem;
 
 namespace {
-const char* T(bool ja, const char* j, const char* e) { return ja ? j : e; }
-std::string toUtf8(const fs::path& p) {
-  const std::u8string s = p.u8string();
-  return {s.begin(), s.end()};
-}
-fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 // "scenes/town.scene.json" -> "town"
 std::string sceneName(const std::string& relative) {

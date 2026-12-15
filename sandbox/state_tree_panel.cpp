@@ -21,12 +21,11 @@
 
 #include "editor.h"
 #include "modules.h"
+#include "text_util.h"
 
 namespace devibe::app {
 
 namespace {
-
-const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
 
 std::string enumName(const nodes::Node& n, const std::string& prop) {
   const nodes::PropertyInfo* p = nodes::ClassDB::instance().property(n.type(), prop);

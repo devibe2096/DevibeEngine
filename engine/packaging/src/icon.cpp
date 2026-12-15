@@ -4,19 +4,11 @@
 #include <cmath>
 
 #include "devibe/core/image_io.h"
+#include "internal.h"
 
 namespace devibe::packaging {
 
 namespace {
-void put16(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  v.push_back(static_cast<std::uint8_t>(x & 0xFF));
-  v.push_back(static_cast<std::uint8_t>((x >> 8) & 0xFF));
-}
-void put32(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  put16(v, x & 0xFFFF);
-  put16(v, x >> 16);
-}
-
 // What an icon smaller than 256 is inside an .ico: a bitmap header (height counted twice), the
 // pixels bottom row first as B G R A, then a 1-bit mask (0 = use the alpha above).
 std::vector<std::uint8_t> dibOf(const std::vector<std::uint8_t>& rgba, int size) {

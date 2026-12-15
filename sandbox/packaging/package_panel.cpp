@@ -10,6 +10,7 @@
 
 #include "../editor.h"
 #include "../os_open.h"
+#include "../text_util.h"
 #include "devibe/core/image_io.h"
 #include "devibe/packaging/installer.h"
 #include "devibe/packaging/steam.h"
@@ -24,8 +25,6 @@ using packaging::Issue;
 using packaging::PackageSettings;
 using packaging::Severity;
 using packaging::StageState;
-
-const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
 
 constexpr ImVec4 kAccent{0.95f, 0.65f, 0.20f, 1.0f};
 constexpr ImVec4 kAccentHover{1.00f, 0.72f, 0.28f, 1.0f};

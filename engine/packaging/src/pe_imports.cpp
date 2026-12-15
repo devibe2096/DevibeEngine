@@ -6,17 +6,13 @@
 #include <set>
 
 #include "devibe/packaging/settings.h"
+#include "internal.h"
 
 namespace devibe::packaging {
 
 namespace fs = std::filesystem;
 
 namespace {
-
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 struct Section {
   std::uint32_t virtualAddress = 0, virtualSize = 0, rawOffset = 0, rawSize = 0;

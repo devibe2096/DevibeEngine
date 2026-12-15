@@ -14,6 +14,7 @@
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);
 
 #include "devibe/packaging/settings.h"
+#include "internal.h"
 
 namespace devibe::packaging {
 
@@ -54,14 +55,6 @@ std::uint64_t fileSize(std::FILE* f) {
   return n < 0 ? 0 : static_cast<std::uint64_t>(n);
 }
 
-void put16(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  v.push_back(static_cast<std::uint8_t>(x & 0xFF));
-  v.push_back(static_cast<std::uint8_t>((x >> 8) & 0xFF));
-}
-void put32(std::vector<std::uint8_t>& v, std::uint32_t x) {
-  put16(v, x & 0xFFFF);
-  put16(v, x >> 16);
-}
 std::uint32_t get16(const std::uint8_t* p) { return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8); }
 std::uint32_t get32(const std::uint8_t* p) { return get16(p) | (get16(p + 2) << 16); }
 

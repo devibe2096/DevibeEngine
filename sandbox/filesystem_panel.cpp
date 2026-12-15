@@ -9,18 +9,13 @@
 #include "editor.h"
 #include "fast_scene_panel.h"
 #include "os_open.h"
+#include "text_util.h"
 
 namespace devibe::app {
 
 namespace fs = std::filesystem;
 
 namespace {
-const char* T(bool ja, const char* j, const char* e) { return ja ? j : e; }
-std::string toUtf8(const fs::path& p) {
-  const std::u8string s = p.u8string();
-  return {s.begin(), s.end()};
-}
-fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 ImU32 rgbToU32(std::uint32_t rgb, int alpha) {
   return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, alpha);

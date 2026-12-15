@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 
+#include "internal.h"
+
 namespace devibe::packaging {
 
 namespace {
@@ -15,11 +17,6 @@ std::string vdfText(std::string s) {
     else if (c == '\\') c = '/';
     else if (c == '\r' || c == '\n' || c == '\t') c = ' ';
   }
-  return s;
-}
-
-std::string lower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return s;
 }
 
