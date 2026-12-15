@@ -100,6 +100,15 @@
       ]
     },
     {
+      "name": "grab",
+      "label": "ブロックを持つ・置く",
+      "deadzone": 0.25,
+      "bindings": [
+        "F",
+        "pad:North"
+      ]
+    },
+    {
       "name": "confirm",
       "label": "決定",
       "deadzone": 0.25,

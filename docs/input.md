@@ -16,6 +16,7 @@ float run = actions.value("run");                                  // スティ�
 | move_left / right / up / down | A D W S・矢印 | 左スティック・十字キー |
 | look_left / right / up / down | Q E | 右スティック |
 | run | Shift | 左の面ボタン（Xbox の X）・右トリガー |
+| grab（ブロックを持つ・置く） | F | 上の面ボタン（Xbox の Y / Switch の X / PS の △） |
 | jump | Space | 下の面ボタン（Xbox の A / Switch の B / PS の ×） |
 | confirm（決定） | Enter・Space | その機械のいつもの決定ボタン（Xbox・PS は下、Switch は右の A） |
 | cancel | Esc・Backspace | その機械のいつものキャンセルボタン |

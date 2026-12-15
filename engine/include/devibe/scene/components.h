@@ -18,6 +18,9 @@ struct Velocity {
   glm::vec3 value{0.0f};
 };
 
+// A block the player is carrying (in play mode). Not solid while carried: nothing stands on it.
+struct Carried {};
+
 // Marks the entity the keyboard moves.
 struct PlayerControl {
   float speed = 5.0f;          // meters per second

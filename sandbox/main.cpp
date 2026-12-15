@@ -14,6 +14,7 @@
 //   --recent-file F     keep the recent projects list in F (tests)
 //   --project-list-shot FILE  save the project list screen as PNG and quit
 //   --no-splash         start without the splash screen
+//   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
 //   --ui-demo           Play mode with a scripted mouse on the game UI (slider, check box, typing, button)
@@ -75,6 +76,7 @@ struct Options {
   int codeTab = -1;
   bool uiDemo = false;
   bool padDemo = false;
+  bool carryDemo = false;
   bool noSplash = false;
   std::string project, recentFile, projectBrowserShot;
   std::string splashShot;
@@ -105,6 +107,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--export")) o.exportDir = next();
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
+    else if (!std::strcmp(a, "--carry-demo")) o.carryDemo = true;
     else if (!std::strcmp(a, "--no-splash")) o.noSplash = true;
     else if (!std::strcmp(a, "--project")) o.project = next();
     else if (!std::strcmp(a, "--recent-file")) o.recentFile = next();
@@ -265,6 +268,39 @@ struct PadDemo {
   }
 };
 
+// --carry-demo: in play mode, lift the block in front with F, walk right, put it down with F.
+struct CarryDemo {
+  bool liftOk = false, placeOk = false, snapOk = false, walkOk = false;
+  glm::vec3 start{0.0f};
+  ecs::Entity block = ecs::kNullEntity;
+
+  void step(int frame, app::Editor& ed, platform::Input& in) {
+    auto& reg = ed.registry();
+    const ecs::Entity player = scene::findPlayer(reg);
+    const glm::vec3 feet = reg.get<scene::Transform>(player).position;
+    if (frame == 0) {
+      ed.setMode(app::Mode::Play);
+      return;
+    }
+    if (frame == 1) {
+      // a block right in front of the player (the player faces away from the camera at first)
+      block = ed.spawnForTest(scene::makeDefaultObject(scene::PrefabKind::Cube, feet + glm::vec3{0.0f, 0.0f, -1.0f}));
+      start = reg.get<scene::Transform>(block).position;
+    }
+    in.setDown(Key::F, frame == 2 || frame == 40);
+    if (frame == 4) liftOk = ed.carriedBlock() == block && reg.get<scene::Transform>(block).position.y > 1.0f;
+    in.setDown(Key::D, frame >= 6 && frame < 36);  // walk right (to screen right) for half a second
+    if (frame == 38) walkOk = glm::distance(feet, glm::vec3{0.0f}) > 1.0f;  // carrying does not block walking
+    if (frame == 42) {
+      const glm::vec3 p = reg.get<scene::Transform>(block).position;
+      // stands on whatever is under that cell (here: the floor plate)
+      placeOk = ed.carriedBlock() == ecs::kNullEntity && glm::distance(p, start) > 0.5f &&
+                std::abs(p.y - scene::surfaceHeightAt(reg, {p.x, p.z}, block)) < 1e-4f;
+      snapOk = std::abs(p.x - std::round(p.x)) < 1e-4f && std::abs(p.z - std::round(p.z)) < 1e-4f;
+    }
+  }
+};
+
 }  // namespace
 
 constexpr int kSwitchProject = 1000;
@@ -303,7 +339,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   std::error_code ec;
   if (!opt.scene.empty()) {
     if (!editor.openScene(fs::absolute(opt.scene))) return 1;
-  } else if (!opt.newScene && !opt.demo && !opt.editDemo && !opt.uiDemo && !opt.padDemo && fs::exists(mainScene, ec)) {
+  } else if (!opt.newScene && !opt.demo && !opt.editDemo && !opt.uiDemo && !opt.padDemo && !opt.carryDemo && fs::exists(mainScene, ec)) {
     editor.openScene(mainScene);
   } else {
     editor.newScene();
@@ -324,6 +360,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   EditDemo editDemo;
   UiDemo uiDemo;
   PadDemo padDemo;
+  CarryDemo carryDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -337,6 +374,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
     if (opt.editDemo) editDemo.step(frame, editor, in);
     if (opt.uiDemo) uiDemo.step(frame, editor, in);
     if (opt.padDemo) padDemo.step(frame, editor);
+    if (opt.carryDemo) carryDemo.step(frame, editor, in);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
@@ -401,6 +439,16 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
     }
+  }
+  if (opt.carryDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("carry: F lifts the block in front", carryDemo.liftOk);
+    report("carry: walking while carrying", carryDemo.walkOk);
+    report("carry: F puts it down somewhere else, standing on what is there", carryDemo.placeOk);
+    report("carry: it snaps to the grid (whole meters)", carryDemo.snapOk);
   }
   if (opt.padDemo) {
     auto report = [&](const char* what, bool v) {

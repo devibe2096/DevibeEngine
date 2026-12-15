@@ -122,6 +122,7 @@ ActionMap ActionMap::defaults() {
   m.add("look_down", "カメラを下げる", {B::axis(PadAxis::RightY, +1)});
   m.add("run", "走る", {B::key(Key::LeftShift), B::pad(PadButton::West), B::axis(PadAxis::RightTrigger, +1)});
   m.add("jump", "ジャンプ", {B::key(Key::Space), B::pad(PadButton::South)});
+  m.add("grab", "ブロックを持つ・置く", {B::key(Key::F), B::pad(PadButton::North)});
   m.add("confirm", "決定", {B::key(Key::Enter), B::key(Key::Space), B::confirm()});
   m.add("cancel", "キャンセル", {B::key(Key::Escape), B::key(Key::Backspace), B::cancel()});
   m.add("menu", "メニュー", {B::key(Key::Escape), B::pad(PadButton::Start)});

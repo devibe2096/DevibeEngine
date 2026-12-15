@@ -4,6 +4,7 @@
 
 #include "devibe/core/build_log.h"
 #include "devibe/core/diff.h"
+#include "devibe/scene/carry.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
 #include "devibe/scene/procedural.h"
@@ -291,4 +292,39 @@ TEST_CASE(diff_change_marks_with_no_context) {
   CHECK(top[0] == LineChange::DeletedAfter);
   const auto none = lineChangesFromDiff("", 3);
   CHECK(none[0] == LineChange::None && none[1] == LineChange::None && none[2] == LineChange::None);
+}
+
+TEST_CASE(carry_blocks_on_the_grid) {
+  using namespace devibe::scene;
+  devibe::ecs::Registry reg;
+  auto add = [&](PrefabKind k, glm::vec3 p) {
+    const auto e = reg.create();
+    reg.emplace<Transform>(e, Transform{p});
+    SceneObject o;
+    o.kind = k;
+    o.scale = prefabInfo(k).defaultScale;
+    reg.emplace<SceneObject>(e, o);
+    return e;
+  };
+  const auto low = add(PrefabKind::Cube, {0, 0, -1});
+  const auto high = add(PrefabKind::Cube, {0, 1, -1});
+  add(PrefabKind::Tree, {1, 0, 0});  // trees are not blocks
+  const glm::vec3 feet{0, 0, 0};
+  // in front: the top of the stack first; nothing behind or to the side
+  CHECK(findCarryable(reg, feet, {0, 0, -1}) == high);
+  CHECK(!findCarryable(reg, feet, {0, 0, 1}));
+  CHECK(!findCarryable(reg, feet, {1, 0, 0}));
+  // the cell in front is a whole-meter cell, never the player's own
+  CHECK(cellInFront({0.2f, 0, 0.1f}, {1, 0, 0}) == glm::vec2(1, 0));
+  CHECK(cellInFront({0.4f, 0, 0.4f}, {0.7f, 0, 0.7f}) != glm::vec2(0, 0));
+  // putting the carried block on top of the other one, then on bare ground
+  reg.emplace<Carried>(high);
+  auto onStack = placeOnCell(reg, high, {0, -1}, feet);
+  CHECK(onStack && std::abs(onStack->y - 1.0f) < 1e-4f);
+  auto onGround = placeOnCell(reg, high, {3, 0}, feet);
+  CHECK(onGround && std::abs(onGround->y) < 1e-4f);
+  // not where the player stands, and a carried block does not hold anything up
+  CHECK(!placeOnCell(reg, high, {0, 0}, feet));
+  CHECK(std::abs(surfaceHeightAt(reg, {0, -1}) - 1.0f) < 1e-4f);  // only the low cube counts
+  (void)low;
 }

@@ -53,3 +53,8 @@ endif()
 add_test(NAME sandbox_splash
          COMMAND DevibeSandbox --splash-shot ${CMAKE_BINARY_DIR}/splash_test.png)
 set_tests_properties(sandbox_splash PROPERTIES LABELS "gpu" TIMEOUT 60)
+
+# Play mode: lift the block in front (F), walk, put it down on a whole-meter grid cell.
+add_test(NAME sandbox_carry
+         COMMAND DevibeSandbox --hidden --new --carry-demo --frames 50 --selftest)
+set_tests_properties(sandbox_carry PROPERTIES LABELS "gpu" TIMEOUT 120)

@@ -162,6 +162,15 @@ class Editor {
  public:
   void lookFromAxis(int axis, bool positive);
  private:
+  // play mode: carrying blocks and putting them on the grid
+  ecs::Entity carried_ = ecs::kNullEntity;
+  glm::vec3 facing_{0.0f, 0.0f, -1.0f};  // the way the player last walked
+  std::optional<scene::ObjectData> carryGhost_;
+  void updateCarry(bool grabPressed);
+ public:
+  ecs::Entity carriedBlock() const { return carried_; }
+  ecs::Entity spawnForTest(const scene::ObjectData& o);
+ private:
   float jumpTime_ = -1.0f;  // seconds since the jump started (-1 = on the ground)
   bool alwaysRun_ = false;
   void updateHud();

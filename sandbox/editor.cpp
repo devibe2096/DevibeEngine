@@ -16,6 +16,7 @@
 #include "devibe/ui/imgui_layer.h"
 #include "os_open.h"
 #include "view_axes.h"
+#include "devibe/scene/carry.h"
 #include "devibe/version.h"
 
 namespace devibe::app {
@@ -399,6 +400,8 @@ void Editor::setMode(Mode mode) {
   if (mode == Mode::Play) {
     playSnapshot_ = scene::collectObjects(reg_);
     ghost_.reset();
+    carried_ = ecs::kNullEntity;
+    carryGhost_.reset();
     dragging_ = false;
     playSpeed_ = settings_.playerSpeed;
     hud_.visible = true;
@@ -409,6 +412,8 @@ void Editor::setMode(Mode mode) {
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
+    carried_ = ecs::kNullEntity;
+    carryGhost_.reset();
     const ecs::Entity player = scene::findPlayer(reg_);
     camera_.target = reg_.get<scene::Transform>(player).position;
   }
@@ -539,6 +544,7 @@ void Editor::updatePlay(float dt) {
     move.run = act.down("run") != alwaysRun_;
   }
   scene::playerControlSystem(reg_, move, camera_.yawDeg);
+  if (glm::dot(move.axis, move.axis) > 0.01f) facing_ = scene::moveDirectionFromInput(move.axis, camera_.yawDeg);
   scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
   const ecs::Entity player = scene::findPlayer(reg_);
   // a simple hop on "jump" (no physics yet: up and down on a curve, landing where the ground is)
@@ -553,7 +559,8 @@ void Editor::updatePlay(float dt) {
     t.position.y += hop;
     if (u >= 1.0f) jumpTime_ = -1.0f;
   }
-  for (const char* name : {"jump", "confirm", "cancel", "menu", "run"}) {
+  updateCarry(keys && act.pressed("grab"));
+  for (const char* name : {"jump", "confirm", "cancel", "menu", "run", "grab"}) {
     if (act.pressed(name)) {
       const input::ActionDef* def = gameInput_->map().find(name);
       hud_.set("LastAction", "text", "押された操作: " + (def ? def->labelJa : std::string(name)) +
@@ -565,6 +572,43 @@ void Editor::updatePlay(float dt) {
   scene::billboardAnimationSystem(reg_, camera_.yawDeg, dt);
   camera_.target = scene::smoothFollow(camera_.target, t.position - glm::vec3{0.0f, hop, 0.0f},
                                        settings_.followSharpness, dt);
+}
+
+ecs::Entity Editor::spawnForTest(const scene::ObjectData& o) { return scene::spawnObject(reg_, assets_, o); }
+
+void Editor::updateCarry(bool grabPressed) {
+  const ecs::Entity player = scene::findPlayer(reg_);
+  const glm::vec3 feet = reg_.get<scene::Transform>(player).position;
+  if (!reg_.valid(carried_)) carried_ = ecs::kNullEntity;
+  const glm::vec2 cell = scene::cellInFront(feet, facing_);
+  if (grabPressed) {
+    if (carried_ == ecs::kNullEntity) {
+      if (auto block = scene::findCarryable(reg_, feet, facing_)) {
+        carried_ = *block;
+        reg_.emplace<scene::Carried>(carried_);
+      } else {
+        hud_.set("LastAction", "text", "前に持ち上げられるブロックがありません");
+      }
+    } else if (auto spot = scene::placeOnCell(reg_, carried_, cell, feet)) {
+      reg_.get<scene::Transform>(carried_).position = *spot;  // snaps to the cell and stays there
+      reg_.remove<scene::Carried>(carried_);
+      carried_ = ecs::kNullEntity;
+    } else {
+      hud_.set("LastAction", "text", "そこには置けません（立っている場所か、高すぎる）");
+    }
+  }
+  carryGhost_.reset();
+  if (carried_ == ecs::kNullEntity) return;
+  // the block rides above the player's head; a see-through copy shows where it will go
+  reg_.get<scene::Transform>(carried_).position = feet + glm::vec3{0.0f, 2.0f, 0.0f};
+  if (auto spot = scene::placeOnCell(reg_, carried_, cell, feet)) {
+    const scene::SceneObject& o = reg_.get<scene::SceneObject>(carried_);
+    scene::ObjectData g = scene::makeDefaultObject(o.kind, *spot);
+    g.yawDeg = o.yawDeg;
+    g.scale = o.scale;
+    g.color = o.color;
+    carryGhost_ = g;
+  }
 }
 
 void Editor::updateEdit(float dt) {
@@ -696,6 +740,7 @@ void Editor::render() {
     scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
+  if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
   if (mode_ == Mode::Play) {
     hud_.layout(glm::vec2{static_cast<float>(fbw), static_cast<float>(fbh)}, uiCatalog_, &uiFont_);
     uiRenderer_->draw({&hud_}, uiCatalog_, uiFont_);
@@ -962,7 +1007,7 @@ void Editor::drawStatusBar(bool ja) {
                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
   const char* hint = "";
   if (mode_ == Mode::Play) {
-    hint = T(ja, "プレイ中: WASD・左スティック 移動 / Shift 走る / Space ジャンプ / Q,E・右スティック カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
+    hint = T(ja, "プレイ中: WASD・左スティック 移動 / Shift 走る / Space ジャンプ / F ブロックを持つ・置く / Q,E・右スティック カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
              "Play: WASD move / Shift run / Q,E camera / Esc or Tab back to edit");
   } else if (tool_ == Tool::Place) {
     hint = T(ja, "置く: 左クリックで置く（積み重ねOK）/ R 向き / Esc 選ぶ道具へ / 右ドラッグ・WASD で視点移動 / ホイール ズーム",

@@ -196,7 +196,7 @@ glm::mat4 shapeModelMatrix(glm::vec3 position, float yawDeg, glm::vec3 scale) {
 float surfaceHeightAt(ecs::Registry& registry, glm::vec2 xz, ecs::Entity ignore) {
   float best = 0.0f;
   registry.each<Transform, SceneObject>([&](ecs::Entity e, const Transform& t, const SceneObject& o) {
-    if (e == ignore) return;
+    if (e == ignore || registry.has<Carried>(e)) return;
     if (const auto top = topOf(t, o, xz)) best = std::max(best, *top);
   });
   return best;
