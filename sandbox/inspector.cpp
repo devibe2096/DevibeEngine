@@ -15,6 +15,7 @@
 #include "devibe/nodes/transform.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/post_volume.h"
+#include "devibe/ui/theme.h"
 #include "editor.h"
 
 namespace devibe::app {
@@ -176,7 +177,7 @@ void Editor::drawNodeInspector(bool ja) {
     const bool volume = c->name == "PostProcessVolume3D";
     if (own.empty() && !volume) continue;
     ImGui::PushID(c->name.c_str());
-    if (ImGui::CollapsingHeader((ja && !c->labelJa.empty() ? c->labelJa : c->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ui::collapsingHeader((ja && !c->labelJa.empty() ? c->labelJa : c->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
       if (ImGui::BeginTable("##props", 2, ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.4f);
         ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.6f);
@@ -207,7 +208,7 @@ void Editor::drawNodeInspector(bool ja) {
   std::vector<std::string> unknown;
   for (const auto& [k, v] : n->values())
     if (!db.property(n->type(), k)) unknown.push_back(k);
-  if (!unknown.empty() && ImGui::CollapsingHeader(T(ja, "知らないプロパティ（消さずに残します）", "Unknown properties (kept)"))) {
+  if (!unknown.empty() && ui::collapsingHeader(T(ja, "知らないプロパティ（消さずに残します）", "Unknown properties (kept)"))) {
     for (const std::string& k : unknown) ImGui::BulletText("%s", k.c_str());
   }
 
@@ -234,7 +235,7 @@ void Editor::drawNodeInspector(bool ja) {
 }
 
 void Editor::drawSceneSettings(bool ja) {
-  if (!ImGui::CollapsingHeader(T(ja, "シーンの設定（カメラと速さ）", "Scene settings (camera & speed)"))) return;
+  if (!ui::collapsingHeader(T(ja, "シーンの設定（カメラと速さ）", "Scene settings (camera & speed)"))) return;
   ImGui::PushItemWidth(-110);
   ImGui::SliderFloat(T(ja, "カメラの向き", "Yaw"), &camera_.yawDeg, -180.0f, 180.0f, "%.0f deg");
   ImGui::SliderFloat(T(ja, "見下ろす角度", "Pitch"), &camera_.pitchDeg, 15.0f, 89.0f, "%.0f deg");

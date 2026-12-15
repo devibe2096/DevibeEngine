@@ -96,7 +96,9 @@ constexpr const char* kHelp =
     "  place 種類 X Y Z           物を置く（例: place cube 2 0 -1）。Ctrl+Z で戻せる\n"
     "  select 番号 / delete [番号] / move 番号 X Y Z\n"
     "  undo / redo\n"
-    "  new / open ファイル / save [ファイル]   （ファイルはプロジェクトのフォルダーから見た場所でもよい）\n"
+    "  new [2d] / open ファイル / save [ファイル]   （new 2d は空の 2D シーン。ファイルはプロジェクトのフォルダーから見た場所でもよい）\n"
+    "  layout godot / layout unreal   パネルの並び\n"
+    "  panel 名前                 タブを前に出す（tools outliner fastscene details content filesystem console）\n"
     "  play / edit                プレイモード / 編集モード\n"
     "  frames N                   ゲームを N フレーム進める（コマンドから使うとき）\n"
     "  screenshot ファイル        いまの画面を PNG で保存\n"
@@ -267,8 +269,24 @@ bool Console::runOne(const std::vector<std::string>& a) {
     return true;
   }
   if (c == "new") {
-    ed_.newScene();
+    if (a.size() >= 2 && a[1] == "2d") ed_.newScene2D();
+    else ed_.newScene();
     return true;
+  }
+  if (c == "layout") {
+    if (a.size() < 2 || (a[1] != "godot" && a[1] != "unreal")) return fail("使い方: layout godot / layout unreal");
+    ed_.setLayout(a[1] == "unreal" ? Layout::Unreal : Layout::Godot);
+    return true;
+  }
+  if (c == "panel") {
+    static const char* const kPanels[] = {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console"};
+    for (const char* id : kPanels) {
+      if (a.size() >= 2 && a[1] == id + 3) {
+        ed_.focusPanel(id);
+        return true;
+      }
+    }
+    return fail("使い方: panel tools / outliner / fastscene / details / content / filesystem / console");
   }
   if (c == "open") {
     if (a.size() < 2) return fail("使い方: open ファイル");

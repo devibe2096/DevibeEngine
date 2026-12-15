@@ -19,6 +19,7 @@
 #include "devibe/scene/picking.h"
 #include "devibe/scene/systems.h"
 #include "devibe/ui/imgui_layer.h"
+#include "devibe/ui/theme.h"
 #include "os_open.h"
 #include "view_axes.h"
 #include "devibe/scene/carry.h"
@@ -32,7 +33,6 @@ namespace devibe::app {
 namespace {
 constexpr float kRightColumn = 380.0f;    // inspector width (right)
 constexpr float kLeftColumn = 300.0f;     // scene tree and files width (left)
-constexpr float kOutlinerHeight = 300.0f;  // outliner | Fast Scene tabs
 constexpr float kContentHeight = 220.0f;   // content browser | FileSystem tabs at the bottom
 }  // namespace
 
@@ -58,27 +58,10 @@ std::vector<PrefabKind> paletteKinds() {
   return out;
 }
 
-const char* label(bool ja, PrefabKind k) {
-  const scene::PrefabInfo& p = scene::prefabInfo(k);
-  return ja ? p.labelJa : p.labelEn;
-}
-
 float wrapDegrees(float d) {
   while (d > 180.0f) d -= 360.0f;
   while (d < -180.0f) d += 360.0f;
   return d;
-}
-
-// A highlighted (selected-looking) button.
-bool toggleButton(const char* text, bool active, ImVec2 size = ImVec2{0, 0}) {
-  if (active) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.95f, 0.65f, 0.20f, 1.0f});
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{1.0f, 0.72f, 0.28f, 1.0f});
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.10f, 0.08f, 0.05f, 1.0f});
-  }
-  const bool pressed = ImGui::Button(text, size);
-  if (active) ImGui::PopStyleColor(3);
-  return pressed;
 }
 
 }  // namespace
@@ -103,6 +86,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   console_ = std::make_unique<Console>(*this, root_);
   fast_->load();
   files_->load();
+  loadPrefs();
 }
 
 void Editor::requestOpenScene(const fs::path& path, bool play) {
@@ -257,6 +241,27 @@ void Editor::newScene() {
   selectNode(nodes::kNoNode);
   currentFile_.clear();
   dirty_ = false;
+}
+
+void Editor::newScene2D() {
+  if (mode_ == Mode::Play) setMode(Mode::Edit);
+  tree_.clear("Node2D", "Scene");
+  world_.rebuild(reg_, assets_, tree_);  // a 2D scene has no 3D player
+  settings_ = scene::SceneSettings{};
+  cameraFromSettings();
+  camera_.target = glm::vec3{0.0f};
+  history_.reset(tree_.toJson());
+  selectNode(nodes::kNoNode);
+  currentFile_.clear();
+  dirty_ = false;
+  view2DTouched_ = false;
+  setView2D(true);
+  setStatus("新しい 2D シーンにしました（「+ 追加」→ 2D・UI からノードを足せます）");
+}
+
+bool Editor::is2DScene() const {
+  const nodes::Family f = tree_.root().family();
+  return f == nodes::Family::Canvas2D || f == nodes::Family::Control;
 }
 
 bool Editor::openScene(const fs::path& path) {
@@ -558,7 +563,7 @@ void Editor::setMode(Mode mode) {
     carryGhost_.reset();
     dragging_ = false;
     playSpeed_ = settings_.playerSpeed;
-    hud_.visible = true;
+    hud_.visible = !is2DScene();  // the sample HUD belongs to the 3D walk-around; a 2D scene brings its own UI nodes
     sandbox_modules::resetUi();
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
@@ -941,7 +946,13 @@ void Editor::render() {
   if (fbw <= 0 || fbh <= 0) return;
   const float aspect = static_cast<float>(fbw) / static_cast<float>(fbh);
   if (mode_ == Mode::Edit && view2D_) {  // the 2D view: no 3D picture, a dark canvas like Godot
-    renderer_.beginFrame(fbw, fbh, glm::vec4{0.16f, 0.17f, 0.19f, 1.0f});
+    renderer_.beginFrame(fbw, fbh, glm::vec4{0.102f, 0.102f, 0.102f, 1.0f});
+    renderCanvas(fbw, fbh);
+    renderer_.endFrame();
+    return;
+  }
+  if (mode_ == Mode::Play && is2DScene()) {  // a 2D game: only the canvas (2D nodes and UI), no 3D world behind it
+    renderer_.beginFrame(fbw, fbh, glm::vec4{0.13f, 0.15f, 0.19f, 1.0f});
     renderCanvas(fbw, fbh);
     renderer_.endFrame();
     return;
@@ -959,8 +970,8 @@ void Editor::render() {
   scene::renderShapesSystem(reg_, renderer_, assets_, highlight, time_);
   if (mode_ == Mode::Edit) {
     scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
-    scene::renderVolumes(reg_, renderer_, assets_, highlight, time_);
-    scene::renderLightMarkers(reg_, renderer_, assets_, highlight, time_);
+    if (show_.volumes) scene::renderVolumes(reg_, renderer_, assets_, highlight, time_);
+    if (show_.lights) scene::renderLightMarkers(reg_, renderer_, assets_, highlight, time_);
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
   if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
@@ -979,17 +990,18 @@ void Editor::render() {
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
-  if (mode_ == Mode::Edit && !view2D_) drawNodeMarkers();
+  if (mode_ == Mode::Edit && !view2D_ && show_.markers) drawNodeMarkers();
   if (!view2D_) drawSelectedGizmo();
+  // The frame (menu bar, toolbar, status bar) and the docked panels show while editing. In play
+  // the whole window is the game, with only the small bar at the bottom left.
   const bool docked = showPanels_ && mode_ == Mode::Edit;
+  if (mode_ == Mode::Edit) drawMenuBar(ja);  // stays when the panels are hidden (F1), to get them back
   if (docked) {
+    drawMainToolbar(ja);
+    drawBottomBar(ja);
     if (!dockBuilt_) buildDefaultDocking();
     ImGui::DockSpaceOverViewport(ImHashStr(kDockSpaceName), ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
   }
-  // docked panels are not see-through (the 3D view shows only in the middle)
-  ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-  bg.w = 1.0f;
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
   if (showPanels_) {
     if (focusDelay_ > 0) --focusDelay_;  // the tabs need a frame after the layout is made
     auto focus = [&](const char* id) {  // focusPanel(): bring that tab to the front
@@ -1002,11 +1014,11 @@ void Editor::drawUi() {
     drawToolPanel(ja);
     if (mode_ == Mode::Edit) {
       focus("###outliner");
-      drawSceneDock(ja);
+      if (showOutliner_) drawSceneDock(ja);
       focus(FastScenePanel::kWindowId);
       if (showFast_) fast_->draw(ja, &showFast_);
       focus("###details");
-      drawNodeInspector(ja);
+      if (showDetails_) drawNodeInspector(ja);
       focus("###content");
       if (showContent_) drawContentBrowser(ja);
       focus(FileSystemPanel::kWindowId);
@@ -1015,15 +1027,14 @@ void Editor::drawUi() {
       if (showConsole_) console_->draw(ja, &showConsole_);
     }
   }
-  ImGui::PopStyleColor();
-  drawStatusBar(ja);
+  if (!docked) drawStatusBar(ja);  // while editing with panels, messages are in the status bar at the bottom
   if (mode_ == Mode::Edit) drawNewCodeNotice(ja);
   drawFilePopups(ja);
   if (mode_ == Mode::Edit) drawAddNodePopup(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
-  drawViewSwitch(ja);
-  if (mode_ == Mode::Edit && !view2D_) {
+  drawViewportToolbar(ja);
+  if (mode_ == Mode::Edit && !view2D_ && show_.axes) {
     // corner axes, bottom right above the status bar
     // bottom right of the game view (left of the right-hand tabs, above the bottom tabs)
     const ImVec4 view = gameViewRect();
@@ -1053,22 +1064,45 @@ void Editor::buildDefaultDocking() {
   dockBuilt_ = true;
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   const ImGuiID root = ImHashStr(kDockSpaceName);
+  // The area between the bars. On the very first frame the bars have not reported their size yet
+  // (the work area is still the whole window), so their heights are taken off here.
+  ImVec2 pos = vp->WorkPos, size = vp->WorkSize;
+  if (size.y >= vp->Size.y - 1.0f) {
+    const float frame = ImGui::GetFrameHeight();
+    const float top = frame + (frame + 12.0f), bottom = frame + 8.0f;  // menu bar + main toolbar, status bar
+    pos.y += top;
+    size.y = std::max(100.0f, size.y - top - bottom);
+  }
   ImGui::DockBuilderRemoveNode(root);
   ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
-  ImGui::DockBuilderSetNodePos(root, vp->WorkPos);
-  ImGui::DockBuilderSetNodeSize(root, vp->WorkSize);
-  // Godot-like: scene tree on the left (files below it), inspector on the right, the rest at the bottom
+  ImGui::DockBuilderSetNodePos(root, pos);
+  ImGui::DockBuilderSetNodeSize(root, size);
   ImGuiID view = root;
-  const ImGuiID left = ImGui::DockBuilderSplitNode(view, ImGuiDir_Left, std::clamp(kLeftColumn / vp->WorkSize.x, 0.12f, 0.4f), nullptr, &view);
-  const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / vp->WorkSize.x, 0.15f, 0.45f), nullptr, &view);
-  const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / vp->WorkSize.y, 0.15f, 0.5f), nullptr, &view);
-  ImGuiID leftTop = left;
-  const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(leftTop, ImGuiDir_Down, 0.42f, nullptr, &leftTop);
-  for (const char* w : {"###outliner", "###tools"}) ImGui::DockBuilderDockWindow(w, leftTop);
-  for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
-  ImGui::DockBuilderDockWindow("###details", right);
-  if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
-  for (const char* w : {"###content", Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  if (layout_ == Layout::Unreal) {
+    // Unreal-like: the place panel on the left, outliner over details on the right, the content drawer at the bottom
+    const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / size.x, 0.15f, 0.45f), nullptr, &view);
+    const ImGuiID left = ImGui::DockBuilderSplitNode(view, ImGuiDir_Left, std::clamp(240.0f / size.x, 0.10f, 0.35f), nullptr, &view);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / size.y, 0.15f, 0.5f), nullptr, &view);
+    ImGuiID rightTop = right;
+    const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(rightTop, ImGuiDir_Down, 0.58f, nullptr, &rightTop);
+    for (const char* w : {"###outliner", FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, rightTop);
+    ImGui::DockBuilderDockWindow("###details", rightBottom);
+    ImGui::DockBuilderDockWindow("###tools", left);
+    for (const char* w : {"###content", Console::kWindowId, FileSystemPanel::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+    if (ImGuiDockNode* rt = ImGui::DockBuilderGetNode(rightTop)) rt->SelectedTabId = ImHashStr("###outliner");
+  } else {
+    // Godot-like: scene tree on the left (files below it), inspector on the right, the rest at the bottom
+    const ImGuiID left = ImGui::DockBuilderSplitNode(view, ImGuiDir_Left, std::clamp(kLeftColumn / size.x, 0.12f, 0.4f), nullptr, &view);
+    const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / size.x, 0.15f, 0.45f), nullptr, &view);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / size.y, 0.15f, 0.5f), nullptr, &view);
+    ImGuiID leftTop = left;
+    const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(leftTop, ImGuiDir_Down, 0.42f, nullptr, &leftTop);
+    for (const char* w : {"###outliner", "###tools"}) ImGui::DockBuilderDockWindow(w, leftTop);
+    for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    ImGui::DockBuilderDockWindow("###details", right);
+    if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
+    for (const char* w : {"###content", Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  }
   ImGui::DockBuilderFinish(root);
   if (!focusPanel_) focusPanel_ = "###outliner";  // the scene tree in front at start
   focusDelay_ = 3;
@@ -1135,130 +1169,8 @@ void Editor::drawToolPanel(bool ja) {
     ImGui::End();
     return;
   }
-  // a tab next to the outliner and Fast Scene (buildDefaultDocking); scrolls when it is taller than the tab
-  ImGui::SetNextWindowPos(ImVec2{10, 10}, ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSize(ImVec2{kRightColumn, kOutlinerHeight}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin(T(ja, "道具###tools", "Tools###tools"), nullptr, ImGuiWindowFlags_NoCollapse)) {
-    ImGui::End();  // another tab is in front
-    return;
-  }
-
-  const float full = ImGui::GetContentRegionAvail().x;
-  const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  if (toggleButton(T(ja, "編集", "Edit"), mode_ == Mode::Edit, ImVec2{half, 34})) setMode(Mode::Edit);
-  ImGui::SameLine();
-  if (toggleButton(T(ja, "プレイ (Tab)", "Play (Tab)"), mode_ == Mode::Play, ImVec2{half, 34})) setMode(Mode::Play);
-
-  if (mode_ == Mode::Edit) {
-    ImGui::SeparatorText(T(ja, "やること", "Tool"));
-    if (toggleButton(T(ja, "選ぶ・動かす", "Select / move"), tool_ == Tool::Select, ImVec2{half, 28})) tool_ = Tool::Select;
-    ImGui::SameLine();
-    if (toggleButton(T(ja, "置く", "Place"), tool_ == Tool::Place, ImVec2{half, 28})) tool_ = Tool::Place;
-
-    ImGui::SeparatorText(T(ja, "置く物（数字キーでも選べます）", "Objects (number keys)"));
-    const auto palette = paletteKinds();
-    for (std::size_t i = 0; i < palette.size(); ++i) {
-      const PrefabKind k = palette[i];
-      const scene::PrefabInfo& info = scene::prefabInfo(k);
-      if (i % 2 == 1) ImGui::SameLine();
-      ImGui::PushID(static_cast<int>(i));
-      const glm::vec4 c = info.shape == scene::PrefabShape::Billboard ? glm::vec4{0.55f, 0.75f, 0.45f, 1.0f} : info.defaultColor;
-      ImGui::ColorButton("##swatch", ImVec4{c.r, c.g, c.b, 1.0f}, ImGuiColorEditFlags_NoTooltip, ImVec2{14, 28});
-      ImGui::SameLine(0.0f, 4.0f);
-      char text[64];
-      std::snprintf(text, sizeof(text), "%zu  %s", i + 1, label(ja, k));
-      if (toggleButton(text, tool_ == Tool::Place && placeKind_ == k, ImVec2{half - 18, 28})) setPlaceKind(k);
-      ImGui::PopID();
-    }
-    ImGui::Checkbox(T(ja, "マス目に合わせる", "Snap to grid"), &settings_.gridSnap);
-    if (settings_.gridSnap) {
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(-1);
-      ImGui::SliderFloat("##grid", &settings_.gridSize, 0.25f, 2.0f, "%.2f m");
-    }
-    if (tool_ == Tool::Place) ImGui::Text("%s %.0f deg  (R)", T(ja, "置く向き:", "Place yaw:"), placeYawDeg_);
-
-    ImGui::SeparatorText(T(ja, "見た目（ポストプロセス）", "Look (post process)"));
-    if (ImGui::Button(T(ja, "HD-2D 風の箱を置く", "Add HD-2D volume"), ImVec2{half, 0})) addHd2dVolume();
-    ImGui::SameLine();
-    ImGui::Checkbox(T(ja, "編集中も反映", "Preview"), &postPreview_);
-
-    ImGui::SeparatorText(T(ja, "元に戻す", "History"));
-    ImGui::BeginDisabled(!history_.canUndo());
-    if (ImGui::Button(T(ja, "戻す (Ctrl+Z)", "Undo (Ctrl+Z)"), ImVec2{half, 0})) applyUndoState(history_.undo());
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!history_.canRedo());
-    if (ImGui::Button(T(ja, "やり直す (Ctrl+Y)", "Redo (Ctrl+Y)"), ImVec2{half, 0})) applyUndoState(history_.redo());
-    ImGui::EndDisabled();
-  }
-
-  ImGui::SeparatorText(T(ja, "プロジェクト", "Project"));
-  ImGui::TextUnformatted(project_.name.c_str());
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", toUtf8(project_.dir).c_str());
-  ImGui::SameLine();
-  if (ImGui::SmallButton(T(ja, "フォルダ", "Folder"))) openWithSystem(project_.dir);
-  ImGui::SameLine();
-  if (ImGui::SmallButton(T(ja, "切り替える", "Switch"))) switchProject_ = true;
-
-  ImGui::SeparatorText(T(ja, "シーン", "Scene"));
-  const std::string name = currentFile_.empty() ? std::string(T(ja, "（まだ保存していません）", "(not saved yet)"))
-                                                : toUtf8(currentFile_.filename());
-  ImGui::Text("%s%s", name.c_str(), dirty_ ? T(ja, "  ＊未保存の変更あり", "  * unsaved") : "");
-  if (ImGui::Button(T(ja, "新規", "New"))) {
-    if (mode_ == Mode::Play) setMode(Mode::Edit);
-    newScene();
-    setStatus("新しいシーンにしました");
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(T(ja, "開く", "Open"))) openPopup_ = true;
-  ImGui::SameLine();
-  if (ImGui::Button(T(ja, "保存 (Ctrl+S)", "Save (Ctrl+S)"))) {
-    if (currentFile_.empty()) saveAsPopup_ = true;
-    else saveScene(currentFile_);
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(T(ja, "別名で保存", "Save as"))) saveAsPopup_ = true;
-
-  drawInterchange(ja, full);
-
-  ImGui::SeparatorText(T(ja, "開発者向け", "Developer"));
-  if (ImGui::Button(T(ja, "コードを見る (F2)", "Code (F2)"), ImVec2{full, 0})) showCodeViewer(!showCode_);
-  if (ImGui::Button(T(ja, "操作の割り当て（キー・コントローラー）", "Input map"), ImVec2{full, 0})) showInput_ = !showInput_;
-  if (ImGui::Button(T(ja, "ログを見る（logs/devibe.log）", "Log"), ImVec2{full, 0})) {
-    std::fflush(stdout);
-    showCodeViewer(true, 0);
-    code_.openFile(root_ / "logs" / "devibe.log");
-  }
-  ImGui::TextDisabled("version %s", DEVIBE_VERSION);
-  ImGui::TextDisabled("%.0f FPS / %s / %s %u", ImGui::GetIO().Framerate, renderer_.backendName(),
-                      T(ja, "描画", "draws"), renderer_.drawCallsLastFrame());
-  ImGui::End();
-}
-
-void Editor::drawInterchange(bool ja, float full) {
-  ImGui::SeparatorText(T(ja, "他のエンジンへ渡す", "To other engines"));
-  if (ImGui::Button(T(ja, "書き出す（glTF・CSV・数値）", "Export (glTF, CSV, numbers)"), ImVec2{full, 0})) {
-    exportForOtherEngines(exportDir());
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("%s", T(ja,
-                              "scene.gltf … シーン全体（Godot・Unity・Unreal・Blender で開ける）\n"
-                              "selected.gltf … 選んだ物だけ\n"
-                              "parts/*.gltf … 置ける物を1つずつ\n"
-                              "objects.csv … 置いた物の一覧（Excel・スプレッドシートで開ける）\n"
-                              "parameters.json … カメラや速さの数値",
-                              "scene.gltf, selected.gltf, parts/*.gltf, objects.csv, parameters.json"));
-  }
-  const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-  if (ImGui::Button(T(ja, "フォルダを開く", "Open folder"), ImVec2{half, 0})) {
-    std::error_code ec;
-    fs::create_directories(exportDir(), ec);
-    openWithSystem(exportDir());
-  }
-  ImGui::SameLine();
-  if (ImGui::Button(T(ja, "読み込む", "Import"), ImVec2{half, 0})) importPopup_ = true;
-  ImGui::TextDisabled("exports/%s", toUtf8(exportDir().filename()).c_str());
+  // While editing: the place panel (what used to be buttons here is now in the menu bar and the toolbars).
+  if (showTools_) drawPlacePanel(ja);
 }
 
 ecs::Entity Editor::addHd2dVolume() {
@@ -1335,25 +1247,25 @@ void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
   done |= ImGui::IsItemDeactivatedAfterEdit();
   ImGui::TextDisabled("%s", T(ja, "カメラが見ている所（プレイヤー）が箱の中にあると効きます", "Applies where the camera looks (the player)"));
 
-  if (ImGui::CollapsingHeader(T(ja, "ライト", "Light"), ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ui::collapsingHeader(T(ja, "ライト", "Light"), ImGuiTreeNodeFlags_DefaultOpen)) {
     color("日の光の色", "Sun color", &s.sunColor);
     slider("日の光の強さ", "Sun intensity", &s.sunIntensity, 0.0f, 3.0f);
     color("まわりの光の色", "Ambient color", &s.ambientColor);
     slider("まわりの光の強さ", "Ambient intensity", &s.ambientIntensity, 0.0f, 3.0f);
   }
-  if (ImGui::CollapsingHeader(T(ja, "色味", "Color grading"), ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ui::collapsingHeader(T(ja, "色味", "Color grading"), ImGuiTreeNodeFlags_DefaultOpen)) {
     slider("明るさ（段）", "Exposure", &s.exposure, -3.0f, 3.0f);
     slider("コントラスト", "Contrast", &s.contrast, 0.5f, 2.0f);
     slider("鮮やかさ", "Saturation", &s.saturation, 0.0f, 2.0f);
     slider("色温度（青←→橙）", "Temperature", &s.temperature, -1.0f, 1.0f);
     color("色フィルター", "Color filter", &s.colorFilter);
   }
-  if (ImGui::CollapsingHeader(T(ja, "ブルーム（光のにじみ）", "Bloom"), ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ui::collapsingHeader(T(ja, "ブルーム（光のにじみ）", "Bloom"), ImGuiTreeNodeFlags_DefaultOpen)) {
     slider("強さ", "Intensity", &s.bloomIntensity, 0.0f, 3.0f);
     slider("光り始める明るさ", "Threshold", &s.bloomThreshold, 0.0f, 1.0f);
     slider("広がり", "Radius", &s.bloomRadius, 0.1f, 4.0f);
   }
-  if (ImGui::CollapsingHeader(T(ja, "被写界深度（ぼかし）", "Depth of field"), ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ui::collapsingHeader(T(ja, "被写界深度（ぼかし）", "Depth of field"), ImGuiTreeNodeFlags_DefaultOpen)) {
     slider("ぼかしの強さ", "Amount", &s.dofAmount, 0.0f, 1.0f);
     if (ImGui::Checkbox(T(ja, "ピントをプレイヤーに合わせる", "Focus on the player"), &s.autoFocus)) done = true;
     ImGui::BeginDisabled(s.autoFocus);
@@ -1362,7 +1274,7 @@ void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
     slider("くっきり見える幅", "Focus range", &s.focusRange, 0.0f, 30.0f, "%.1f m");
     slider("上下のぼかし（ミニチュア風）", "Tilt shift", &s.tiltShift, 0.0f, 1.0f);
   }
-  if (ImGui::CollapsingHeader(T(ja, "周辺を暗く", "Vignette"), ImGuiTreeNodeFlags_DefaultOpen))
+  if (ui::collapsingHeader(T(ja, "周辺を暗く", "Vignette"), ImGuiTreeNodeFlags_DefaultOpen))
     slider("強さ", "Intensity", &s.vignette, 0.0f, 1.0f);
   ImGui::PopItemWidth();
 }
@@ -1455,7 +1367,7 @@ void Editor::drawStatusBar(bool ja) {
              "Select: click / W move, E rotate, R scale, Q select / F focus / hold right + WASD/QE fly / middle-drag pan / Alt+left orbit");
   }
   if (statusTime_ > 0.0f && !status_.empty()) {
-    ImGui::TextColored(ImVec4{1.0f, 0.85f, 0.4f, 1.0f}, "%s", status_.c_str());
+    ImGui::TextColored(ui::palette().warning, "%s", status_.c_str());
     ImGui::SameLine(0.0f, 30.0f);
   }
   if (hint[0] != '\0') ImGui::TextDisabled("%s", hint);
@@ -1467,15 +1379,16 @@ void Editor::drawStatusBar(bool ja) {
 void Editor::drawNewCodeNotice(bool ja) {
   if (!console_->codeIsNewer()) return;
   const ImVec4 view = gameViewRect();
-  ImGui::SetNextWindowPos(ImVec2{view.x + view.z - 12.0f, view.y + 12.0f}, ImGuiCond_Always, ImVec2{1.0f, 0.0f});
-  ImGui::SetNextWindowBgAlpha(0.85f);
+  // under the view toolbar, at the right
+  ImGui::SetNextWindowPos(ImVec2{view.x + view.z - 8.0f, view.y + 48.0f}, ImGuiCond_Always, ImVec2{1.0f, 0.0f});
+  ImGui::SetNextWindowBgAlpha(0.9f);
   ImGui::Begin("##newcode", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                    ImGuiWindowFlags_NoDocking);
-  ImGui::TextColored(ImVec4{1.0f, 0.8f, 0.3f, 1.0f}, "%s", T(ja, "新しいコードがあります", "Newer code available"));
+  ImGui::TextColored(ui::palette().warning, "%s", T(ja, "新しいコードがあります", "Newer code available"));
   ImGui::SameLine();
-  if (ImGui::SmallButton(T(ja, "最新にして開き直す", "Restart with latest"))) {
+  if (ui::primaryButton(T(ja, "最新にして開き直す", "Restart with latest"))) {
     showConsole_ = true;
     focusPanel(Console::kWindowId);
     console_->run("restart");

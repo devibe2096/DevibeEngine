@@ -13,6 +13,7 @@
 #include "devibe/platform/window.h"
 #include "devibe/render/renderer.h"
 #include "devibe/ui/imgui_layer.h"
+#include "devibe/ui/theme.h"
 
 namespace devibe::ui {
 namespace {
@@ -28,15 +29,14 @@ constexpr const char* kJapaneseFonts[] = {
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
 };
 
-void applyStyle() {
-  ImGui::StyleColorsDark();
-  ImGuiStyle& style = ImGui::GetStyle();
-  style.WindowRounding = 6.0f;
-  style.FrameRounding = 4.0f;
-  style.GrabRounding = 4.0f;
-  style.WindowBorderSize = 0.0f;
-  style.Colors[ImGuiCol_WindowBg].w = 0.88f;
-}
+// Bold versions of the same fonts, for category headers and titles (same order).
+constexpr const char* kJapaneseBoldFonts[] = {
+    "C:/Windows/Fonts/meiryob.ttc",
+    "C:/Windows/Fonts/YuGothB.ttc",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+};
 
 }  // namespace
 
@@ -52,7 +52,8 @@ bool ImGuiLayer::init(platform::Window& window, render::Renderer& /*renderer*/) 
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-  applyStyle();
+  io.ConfigWindowsMoveFromTitleBarOnly = true;  // dragging inside a panel (a graph, a timeline) never moves the panel
+  applyUnrealTheme();
 
   for (const char* path : kJapaneseFonts) {
     std::error_code ec;
@@ -65,6 +66,17 @@ bool ImGuiLayer::init(platform::Window& window, render::Renderer& /*renderer*/) 
   if (!japaneseFont_) {
     io.Fonts->AddFontDefault();
     std::printf("[UI] No Japanese font found; panels use English.\n");
+  }
+  setBoldFont(nullptr);
+  if (japaneseFont_) {
+    for (const char* path : kJapaneseBoldFonts) {
+      std::error_code ec;
+      if (!std::filesystem::exists(std::filesystem::path(path), ec)) continue;
+      if (ImFont* bold = io.Fonts->AddFontFromFileTTF(path, 18.0f)) {
+        setBoldFont(bold);
+        break;
+      }
+    }
   }
 
   // Code font: a fixed-width Latin font, with a fixed-width Japanese font merged in for comments.

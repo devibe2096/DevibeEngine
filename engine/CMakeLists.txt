@@ -41,6 +41,7 @@ add_library(devibe_runtime STATIC
   src/render/gl/gl_functions.cpp
   src/render/gl/renderer_gl.cpp
   src/render/gl/imgui_layer_gl.cpp
+  src/ui/theme.cpp
   src/input/gamepad_sdl3.cpp)
 target_include_directories(devibe_runtime PRIVATE src)
 target_link_libraries(devibe_runtime PUBLIC devibe_core imgui PRIVATE glfw)

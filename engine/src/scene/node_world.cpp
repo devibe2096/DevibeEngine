@@ -284,7 +284,9 @@ void NodeWorld::rebuild(ecs::Registry& reg, const SceneAssets& assets, SceneTree
   for (ecs::Entity e : objectEntities(reg)) reg.destroy(e);
   links_.clear();
   byEntity_.clear();
-  ensurePlayerNode(tree);
+  // a 3D scene always has its player; a 2D or UI scene (root Node2D / Control) has no 3D world of its own
+  const nodes::Family rootFamily = tree.root().family();
+  if (rootFamily != nodes::Family::Canvas2D && rootFamily != nodes::Family::Control) ensurePlayerNode(tree);
   push(reg, assets, tree);
 }
 

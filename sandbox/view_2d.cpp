@@ -28,10 +28,6 @@ using nodes::CanvasRect;
 using platform::Key;
 using platform::MouseButton;
 
-namespace {
-const char* T(bool ja, const char* j, const char* e) { return ja ? j : e; }
-}  // namespace
-
 bool Editor::isCanvasNode(const nodes::Node& n) {
   return n.family() == nodes::Family::Canvas2D || n.family() == nodes::Family::Control;
 }
@@ -250,28 +246,6 @@ void Editor::updateGameUi() {
   }
 }
 
-// The 2D / 3D switch at the top middle of the view (Godot's workspace buttons).
-void Editor::drawViewSwitch(bool ja) {
-  if (mode_ != Mode::Edit) return;
-  const ImVec4 v = gameViewRect();
-  ImGui::SetNextWindowPos(ImVec2{v.x + v.z * 0.5f, v.y + 6.0f}, ImGuiCond_Always, ImVec2{0.5f, 0.0f});
-  ImGui::SetNextWindowBgAlpha(0.75f);
-  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
-  if (ImGui::Begin("###viewswitch", nullptr, flags)) {
-    auto button = [&](const char* label, bool active) {
-      if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-      const bool pressed = ImGui::Button(label, ImVec2{56, 0});
-      if (active) ImGui::PopStyleColor();
-      return pressed;
-    };
-    if (button("2D", view2D_)) setView2D(true);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T(ja, "2D と UI のノードを編集（Ctrl+F1）", "Edit 2D and UI nodes (Ctrl+F1)"));
-    ImGui::SameLine();
-    if (button("3D", !view2D_)) setView2D(false);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", T(ja, "3D のノードを編集（Ctrl+F2）", "Edit 3D nodes (Ctrl+F2)"));
-  }
-  ImGui::End();
-}
+// (The 2D / 3D switch is on the view toolbar: Editor::drawViewportToolbar in editor_shell.cpp.)
 
 }  // namespace devibe::app

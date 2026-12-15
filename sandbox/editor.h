@@ -42,6 +42,9 @@ namespace devibe::app {
 
 enum class Mode { Edit, Play };
 enum class Tool { Select, Place };
+// How the panels are arranged at start: like Godot (scene tree left, inspector right) or like
+// Unreal (outliner and details on the right, the place panel on the left). Window > Layout.
+enum class Layout { Godot, Unreal };
 
 class Editor {
   friend class Console;  // commands typed in the console work on the scene like the panels do
@@ -55,6 +58,9 @@ class Editor {
   bool wantsProjectSwitch() const { return switchProject_; }
 
   void newScene();  // the starter layout
+  void newScene2D();  // an empty 2D scene (root Node2D, no 3D player): play shows only the canvas
+  // True when the scene's root is a 2D or UI node: the game is 2D (no 3D world in play).
+  bool is2DScene() const;
   const std::filesystem::path& currentFile() const { return currentFile_; }
   bool isDirty() const { return dirty_; }
   // Opens a scene from a panel; asks first when the open scene has unsaved changes.
@@ -127,7 +133,35 @@ class Editor {
   void drawToolPanel(bool ja);
   void drawStatusBar(bool ja);
   void drawFilePopups(bool ja);
-  void drawInterchange(bool ja, float full);
+
+  // ---- the frame around the panels, after Unreal's level editor (editor_shell.cpp)
+  void drawMenuBar(bool ja);
+  void drawMainToolbar(bool ja);
+  void drawBottomBar(bool ja);        // status bar: content drawer, console, command line, messages
+  void drawViewportToolbar(bool ja);  // inside the view: projection, show flags, handles, snapping, 2D / 3D
+  void drawPlacePanel(bool ja);       // "Place Actors": everything that can be put into the scene
+  void quickAddMenu(bool ja);         // the same list as a menu (the toolbar's "+ Add")
+  nodes::Node* addNodeOfClass(const std::string& type);  // like the add-node window: child of the selection
+  void loadPrefs();
+  void savePrefs() const;
+  Layout layout_ = Layout::Godot;
+  bool showTools_ = true, showOutliner_ = true, showDetails_ = true;
+  char cmdLine_[256] = {};
+  char placeFilter_[64] = {};
+  int placeCategory_ = 0;
+  // what the 3D view shows while editing (the view toolbar's "Show")
+  struct ShowFlags {
+    bool markers = true;   // diamonds of group nodes
+    bool lights = true;    // light markers
+    bool volumes = true;   // post process volumes
+    bool axes = true;      // the corner axes
+    bool collision = false;  // collision shapes as wire frames (also in play)
+  } show_;
+ public:
+  void setLayout(Layout layout);
+  Layout layout() const { return layout_; }
+  ShowFlags& showFlags() { return show_; }
+ private:
 
   platform::Window& window_;
   render::Renderer& renderer_;
@@ -223,7 +257,6 @@ class Editor {
   void focus2D();
   void renderCanvas(int fbw, int fbh);
   void updateGameUi();
-  void drawViewSwitch(bool ja);
   void drawSelectedGizmo();  // turn the view, the eye stays where it is
  public:
   GizmoMode gizmoMode() const { return gizmo_; }
