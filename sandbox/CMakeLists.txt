@@ -60,3 +60,6 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.devibe.engine"
     MACOSX_BUNDLE_ICON_FILE devibe.icns)
 endif()
+
+# Packaging: the export window and running as a packaged game (docs/packaging.md).
+include(${CMAKE_CURRENT_SOURCE_DIR}/packaging/packaging.cmake)

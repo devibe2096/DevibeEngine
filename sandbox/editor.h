@@ -27,6 +27,7 @@
 #include "devibe/scene/scene_data.h"
 #include "devibe/scene/scene_world.h"
 #include "gizmo.h"
+#include "packaging/package_panel.h"
 
 namespace devibe::platform {
 class Window;
@@ -329,6 +330,15 @@ public:
   float jumpTime_ = -1.0f;  // seconds since the jump started (-1 = on the ground)
   bool alwaysRun_ = false;
   void updateHud();
+
+  // Packaging (sandbox/packaging): the export window, and "this is a packaged game" (no editor
+  // panels or editor keys, play never goes back to editing).
+  std::unique_ptr<PackagePanel> package_;
+  bool gameMode_ = false;
+ public:
+  PackagePanel& packaging() { return *package_; }
+  void setGameMode(bool on) { gameMode_ = on; }
+  bool gameMode() const { return gameMode_; }
 };
 
 }  // namespace devibe::app

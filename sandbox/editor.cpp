@@ -101,6 +101,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   fast_ = std::make_unique<FastScenePanel>(*this, renderer_);
   files_ = std::make_unique<FileSystemPanel>(*this, *fast_);
   console_ = std::make_unique<Console>(*this, root_);
+  package_ = std::make_unique<PackagePanel>(*this, renderer_);
   fast_->load();
   files_->load();
 }
@@ -608,7 +609,7 @@ void Editor::update(float dt) {
   const bool typing = io.WantTextInput;
   const bool ctrl = in.down(Key::LeftCtrl);
 
-  if (!typing) {
+  if (!typing && !gameMode_) {  // a packaged game has no editor keys
     if (in.pressed(Key::Tab) && !hud_.wantsKeyboard()) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
     if (in.pressed(Key::F1)) showPanels_ = !showPanels_;
     if (in.down(Key::LeftCtrl) && in.pressed(Key::Space)) showContent_ = !showContent_;
@@ -627,7 +628,7 @@ void Editor::update(float dt) {
   }
 
   gameInput_->update(in);
-  if (in.pressed(Key::F3) && mode_ == Mode::Play) hud_.visible = !hud_.visible;
+  if (in.pressed(Key::F3) && mode_ == Mode::Play && !gameMode_) hud_.visible = !hud_.visible;
   syncWorld();  // inspector / gizmo edits of last frame -> world, world moves -> nodes
   if (mode_ == Mode::Play) {
     updateHud();
@@ -734,7 +735,7 @@ void Editor::updatePlay(float dt) {
   const ImGuiIO& io = ImGui::GetIO();
   const bool typingInHud = hud_.wantsKeyboard() || in.pressed(Key::Enter);
   const bool keys = !io.WantTextInput && !typingInHud;
-  if (keys && in.pressed(Key::Escape)) {
+  if (keys && in.pressed(Key::Escape) && !gameMode_) {
     setMode(Mode::Edit);
     return;
   }
@@ -980,12 +981,13 @@ void Editor::render() {
   }
   renderer_.endFrame();
   // the picture for Fast Scene: the 3D view only (the panels are drawn after this)
-  if (thumbnailWanted_ && mode_ == Mode::Edit) captureThumbnail();
+  if (thumbnailWanted_ && mode_ == Mode::Edit && !gameMode_) captureThumbnail();
 }
 
 // ---------------------------------------------------------------- UI
 
 void Editor::drawUi() {
+  if (gameMode_) return;  // a packaged game: only the game's own UI (drawn in render)
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
   if (mode_ == Mode::Edit && !view2D_) drawNodeMarkers();
@@ -1031,6 +1033,7 @@ void Editor::drawUi() {
   if (mode_ == Mode::Edit) drawAddNodePopup(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
+  package_->draw(ja);
   drawViewSwitch(ja);
   if (mode_ == Mode::Edit && !view2D_) {
     // corner axes, bottom right above the status bar
@@ -1209,6 +1212,10 @@ void Editor::drawToolPanel(bool ja) {
   if (ImGui::SmallButton(T(ja, "フォルダ", "Folder"))) openWithSystem(project_.dir);
   ImGui::SameLine();
   if (ImGui::SmallButton(T(ja, "切り替える", "Switch"))) switchProject_ = true;
+  if (ImGui::Button(T(ja, "パッケージ化（配布用ビルド）…", "Package (builds to share)..."), ImVec2{full, 0})) package_->open();
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s", T(ja, "Windows 向けの配布用ビルドを書き出します\n（フォルダー・zip・インストーラー・Steam 用フォルダー）",
+                              "Export Windows builds: folder, zip, installer, Steam folder"));
 
   ImGui::SeparatorText(T(ja, "シーン", "Scene"));
   const std::string name = currentFile_.empty() ? std::string(T(ja, "（まだ保存していません）", "(not saved yet)"))

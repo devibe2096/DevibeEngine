@@ -53,6 +53,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `frames N` | ゲームを N フレーム進める（`--run` の同じ行のあとのコマンドは、進め終わってから動く） |
 | `screenshot ファイル.png` | 画面を保存 |
 | `export [フォルダー]` | 他のエンジン向けに書き出す |
+| `package` / `package set KEY VALUE` / `package check` / `package export` | 配布用ビルド（フォルダー・zip・インストーラー・Steam 用）を書き出す。くわしくは [packaging.md](packaging.md) |
 | `expect count N` | 物の数が N でなければ失敗（テスト用） |
 | `tree` / `classes` | ノードの木 / 足せるノードの種類（モジュール名つき） |
 | `add 種類 [親] [名前]` / `node パス` | ノードを足す / 選ぶ（パスは `Scene/HUD/Menu` の形） |

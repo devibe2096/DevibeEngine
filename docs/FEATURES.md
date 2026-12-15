@@ -151,7 +151,7 @@ Godot の Control（アンカーとずらし・コンテナ）に、Unreal UMG �
 | プロジェクトを選ぶ画面 | あり | |
 | ファイルを見る（FileSystem）・Fast Scene | あり | |
 | ほかのエンジン向けの書き出し（glTF・CSV） | あり | [interchange.md](interchange.md) |
-| ゲームとして単体で書き出す（exe） | なし | |
+| ゲームとして単体で書き出す（exe） | あり | Windows 向け。配布用フォルダー・zip・インストーラー・Steam 用フォルダー。アイコンとバージョンを exe に入れ、DLL の検査と起動テストまで行う。[packaging.md](packaging.md)。macOS・Linux、コード署名、Steamworks SDK はなし |
 | Windows 以外（Mac） | 一部 | [mac.md](mac.md) |
 
 ## ネットワーク・その他

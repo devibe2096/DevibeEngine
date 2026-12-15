@@ -15,6 +15,7 @@
 #include "devibe/version.h"
 #include "editor.h"
 #include "os_open.h"
+#include "packaging/console_package.h"
 
 namespace devibe::app {
 namespace {
@@ -187,6 +188,11 @@ bool Console::runOne(const std::vector<std::string>& a) {
   {
     bool handled = false;
     const bool r = runNodeCommand(a, handled);
+    if (handled) return r;
+  }
+  {  // "package ...": builds to share (sandbox/packaging/console_package.cpp)
+    bool handled = false;
+    const bool r = runPackageCommand(ed_, a, handled, [this](const std::string& text, int kind) { print(text, kind); });
     if (handled) return r;
   }
   if (c == "status") {

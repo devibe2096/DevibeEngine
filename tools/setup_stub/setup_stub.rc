@@ -1,0 +1,4 @@
+// The stub's own resources. The export replaces icon 1 and the version information with the
+// game's (devibe::packaging::patchExecutable); the manifest stays.
+#pragma code_page(65001)
+1 24 "setup_stub.manifest"

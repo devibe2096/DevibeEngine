@@ -80,6 +80,11 @@ Godot・Unity・Unreal・Blender などでそのまま開ける。「読み込�
 
 ## 中身の地図
 
+## 配布用ビルド（パッケージ化）
+
+「道具」タブの **パッケージ化（配布用ビルド）…** で、Windows 向けの配布用フォルダー・zip・インストーラー（Setup.exe）・Steam アップロード用フォルダーを書き出せる。
+アプリ名・アイコン・バージョンを exe に入れ、足りない DLL の検査と起動テストまで行う。ストアへのアップロードは自分で行う。詳しくは [docs/packaging.md](docs/packaging.md)。
+
 できること・できないことの一覧は [docs/FEATURES.md](docs/FEATURES.md)。
 
 ```
