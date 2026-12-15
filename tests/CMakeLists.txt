@@ -116,6 +116,34 @@ add_test(NAME modules COMMAND test_modules)
 set_tests_properties(modules PROPERTIES LABELS "unit" TIMEOUT 60)
 target_compile_definitions(test_modules PRIVATE DEVIBE_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
 
+# Bigger modules have a test file of their own (tests/test_<module>.cpp), built when the module is ON.
+function(devibe_module_test name)
+  string(TOUPPER "${name}" upper)
+  if(NOT DEVIBE_MODULE_${upper})
+    return()
+  endif()
+  add_executable(test_${name} test_${name}.cpp)
+  target_link_libraries(test_${name} PRIVATE devibe_core devibe_mod_${name})
+  devibe_set_warnings(test_${name})
+  devibe_setup_executable(test_${name})
+  set_target_properties(test_${name} PROPERTIES FOLDER "Tests")
+  add_test(NAME ${name} COMMAND test_${name})
+  set_tests_properties(${name} PROPERTIES LABELS "unit" TIMEOUT 60)
+  target_compile_definitions(test_${name} PRIVATE DEVIBE_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+endfunction()
+
+devibe_module_test(collision)
+
+# Collision in the editor and in play (collision module): an invisible wall blocks the Camera channel
+# but not Visibility, a trace from above finds the top block, the player is stopped by the wall, and
+# walking into a trigger and out again gives BeginOverlap / EndOverlap. Editing again puts all back.
+if(DEVIBE_MODULE_COLLISION)
+  add_test(NAME sandbox_collision
+           COMMAND DevibeSandbox --new --run
+                   "modules; add BoxCollision3D Scene Wall; set Scene/Wall position 3 1 0; set Scene/Wall box_extent 0.25 1 3; set Scene/Wall collision_preset InvisibleWall; add BoxCollision3D Scene Zone; set Scene/Zone position 0 1 4; set Scene/Zone box_extent 1 1 1; set Scene/Zone collision_preset Trigger; collision; expect trace 1 1 0 10 1 0 Camera Scene/Wall; expect trace 0 1 0 10 1 0 Camera Scene/Player; expect trace 1 1 0 10 1 0 Visibility none; expect trace -4 5 -3 -4 0 -3 Visibility Scene/Cube2; expect overlap Scene/Zone Scene/Player false; collision show on; frames 2; play; frames 2; player 6 0 0; frames 2; expect near Scene/Player 2.45 0 0 0.06; player 0 0 4; frames 2; expect event BeginOverlap Scene/Zone Scene/Player; expect overlap Scene/Zone Scene/Player; player 0 0 0; frames 2; expect event EndOverlap Scene/Zone; events; edit; expect prop Scene/Player position 0 0 0; save ${CMAKE_CURRENT_BINARY_DIR}/collision_test.scene.json; new; open ${CMAKE_CURRENT_BINARY_DIR}/collision_test.scene.json; expect prop Scene/Wall collision_preset InvisibleWall; expect trace 1 1 0 10 1 0 Camera Scene/Wall")
+  set_tests_properties(sandbox_collision PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()
+
 # Game UI and 2D nodes in the editor (needs the ui and 2d modules): build a centered menu, check the
 # layout, the 2D view, save / open, then press the button and the checkbox in play.
 if(DEVIBE_MODULE_UI AND DEVIBE_MODULE_2D)

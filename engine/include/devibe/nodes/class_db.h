@@ -24,6 +24,7 @@ enum class Hint : std::uint8_t {
   Multiline,  // long text
   File,       // a path inside the project (filter = extensions, e.g. ".png;.jpg")
   Hidden,     // saved but not shown
+  Choice,     // a string picked from a list: enumNames, or choices() when it is set (names that can change)
 };
 
 struct PropertyInfo {
@@ -36,8 +37,14 @@ struct PropertyInfo {
   std::string filter;   // Hint::File
   std::string group;    // the inspector puts properties of one group under one heading
   std::string labelJa;  // shown in the inspector when the UI is Japanese (empty = name)
+  std::string noteJa;   // a longer explanation, shown when the mouse rests on the name
   // Called by Node::set after the value really changed (e.g. an anchor preset moves the anchors).
   std::function<void(class Node&)> onChanged;
+  // Hint::Choice: the list to pick from, asked every time it is shown (e.g. a project's preset names).
+  std::function<std::vector<std::string>()> choices;
+  // When set and false for a node, the inspector shows the property grayed out (it does not apply
+  // now, e.g. hand-set collision answers while a preset is chosen).
+  std::function<bool(const class Node&)> enabledIf;
 };
 
 // How a node lives in the editor: which view shows it and how it is moved.
@@ -67,6 +74,9 @@ class ClassDB {
 
   // Adds or replaces a class. The parent must already exist.
   bool registerClass(ClassInfo info);
+  // Adds (or replaces) one property of a class that is already there, e.g. a module gives the
+  // placed 3D objects a "collision_preset". Returns false when the class is unknown.
+  bool addProperty(const std::string& cls, PropertyInfo info);
   const ClassInfo* find(const std::string& name) const;
   bool exists(const std::string& name) const { return find(name) != nullptr; }
   // True when `cls` is `base` or extends it. Unknown classes count as "Node".
@@ -90,5 +100,10 @@ PropertyInfo rangeProp(std::string name, float def, float min, float max, float 
                        std::string group = {});
 PropertyInfo enumProp(std::string name, int def, std::vector<std::string> names, std::string labelJa = {},
                       std::string group = {});
+// A string picked from a list that is asked for when shown (Hint::Choice).
+PropertyInfo choiceProp(std::string name, std::string def, std::function<std::vector<std::string>()> choices,
+                        std::string labelJa = {}, std::string group = {});
+// A path inside the project (Hint::File). filter: extensions like ".png;.jpg".
+PropertyInfo fileProp(std::string name, std::string filter, std::string labelJa = {}, std::string group = {});
 
 }  // namespace devibe::nodes

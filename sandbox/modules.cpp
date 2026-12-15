@@ -1,5 +1,7 @@
 #include "modules.h"
 
+#include "module_editors.h"
+
 #if DEVIBE_MODULE_2D
 #include "devibe/d2/nodes_2d.h"
 #endif
@@ -14,10 +16,19 @@
 
 #include "devibe/audio/audio.h"
 #endif
+#if DEVIBE_MODULE_COLLISION
+#include <cstdio>
+#include <filesystem>
+
+#include "devibe/collision/collision.h"
+#endif
 
 namespace sandbox_modules {
 
 void registerAll() {
+#if DEVIBE_MODULE_COLLISION
+  devibe::collision::registerModule();
+#endif
 #if DEVIBE_MODULE_2D
   devibe::d2::registerModule();
 #endif
@@ -45,6 +56,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_AUDIO
   out.emplace_back("audio");
+#endif
+#if DEVIBE_MODULE_COLLISION
+  out.emplace_back("collision");
 #endif
   return out;
 }
@@ -170,6 +184,170 @@ std::string audioError() {
   if (auto& p = audioPlayer()) return p->lastError();
 #endif
   return {};
+}
+
+// ---------------------------------------------------------------- collision
+
+#if DEVIBE_MODULE_COLLISION
+namespace {
+devibe::collision::SceneCollision& sceneCollision() {
+  static devibe::collision::SceneCollision s;
+  return s;
+}
+std::vector<std::string>& eventLog() {
+  static std::vector<std::string> log;
+  return log;
+}
+}  // namespace
+#endif
+
+void collisionLoadSettings([[maybe_unused]] const std::string& projectDir) {
+#if DEVIBE_MODULE_COLLISION
+  namespace fs = std::filesystem;
+  std::string error;
+  const fs::path file = fs::path(std::u8string(projectDir.begin(), projectDir.end())) / "collision.json";
+  if (!devibe::collision::Settings::project().loadFile(file, &error))
+    std::fprintf(stderr, "[Collision] collision.json: %s\n", error.c_str());
+#endif
+}
+
+void collisionSync([[maybe_unused]] const devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_COLLISION
+  sceneCollision().sync(tree);
+#endif
+}
+
+void collisionReset() {
+#if DEVIBE_MODULE_COLLISION
+  sceneCollision().clear();
+  eventLog().clear();
+#endif
+}
+
+glm::vec3 collisionMovePlayer([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] glm::vec3 from, glm::vec3 to) {
+#if DEVIBE_MODULE_COLLISION
+  namespace col = devibe::collision;
+  col::SceneCollision& sc = sceneCollision();
+  for (const devibe::nodes::Node* n : tree.all()) {
+    if (n->type() != "Player3D") continue;
+    const col::BodyId id = sc.bodyOf(n->id());
+    const col::Body* body = sc.world().find(id);
+    if (!body || !col::hasQuery(body->enabled)) return to;
+    // the capsule stands on the feet position
+    const glm::vec3 up{0.0f, body->shape.halfHeight, 0.0f};
+    col::Pose pose = body->pose;
+    pose.position = from + up;
+    sc.world().setPose(id, pose);
+    return sc.world().moveAndSlide(id, to - from).position - up;
+  }
+#endif
+  return to;
+}
+
+std::vector<std::string> collisionStep() {
+  std::vector<std::string> out;
+#if DEVIBE_MODULE_COLLISION
+  std::vector<devibe::collision::Event> events;
+  sceneCollision().world().step(events);
+  for (const auto& e : events) {
+    out.push_back(devibe::collision::eventText(e));
+    eventLog().push_back(out.back());
+  }
+#endif
+  return out;
+}
+
+const std::vector<std::string>& collisionEventLog() {
+#if DEVIBE_MODULE_COLLISION
+  return eventLog();
+#else
+  static const std::vector<std::string> none;
+  return none;
+#endif
+}
+
+std::vector<DebugLine> collisionLines([[maybe_unused]] bool space2D, [[maybe_unused]] bool all, [[maybe_unused]] devibe::nodes::NodeId selected) {
+  std::vector<DebugLine> out;
+#if DEVIBE_MODULE_COLLISION
+  namespace col = devibe::collision;
+  const col::Space space = space2D ? col::Space::Canvas2D : col::Space::World3D;
+  for (const col::Body& b : sceneCollision().world().bodies()) {
+    if (b.space != space) continue;
+    const bool isSelected = selected != devibe::nodes::kNoNode && b.node == selected;
+    if (!all && !isSelected) continue;
+    // color by what it does: gray = off, green = lets things through (overlap), pink = blocks (Unreal's shape color)
+    glm::vec4 color{0.87f, 0.58f, 0.62f, 1.0f};
+    bool blocksSomething = false;
+    for (const col::Response r : b.responses) blocksSomething = blocksSomething || r == col::Response::Block;
+    if (b.enabled == col::Enabled::NoCollision) color = {0.5f, 0.5f, 0.5f, 0.6f};
+    else if (!blocksSomething) color = {0.55f, 0.76f, 0.29f, 1.0f};
+    else if (b.channel == col::Pawn) color = {0.15f, 0.73f, 1.0f, 1.0f};
+    if (isSelected) color = {1.0f, 0.86f, 0.1f, 1.0f};
+    const std::vector<glm::vec3> pts = col::wireframe(b.shape, b.pose, 16);
+    for (std::size_t i = 0; i + 1 < pts.size(); i += 2) out.push_back({pts[i], pts[i + 1], color});
+  }
+#endif
+  return out;
+}
+
+TraceResult collisionTrace([[maybe_unused]] glm::vec3 start, [[maybe_unused]] glm::vec3 end, [[maybe_unused]] const std::string& channel,
+                           [[maybe_unused]] bool space2D) {
+  TraceResult out;
+#if DEVIBE_MODULE_COLLISION
+  namespace col = devibe::collision;
+  const int ch = col::Settings::project().channelIndex(channel.empty() ? std::string("Visibility") : channel);
+  if (ch < 0) {
+    out.error = "そのチャンネルはありません: " + channel;
+    return out;
+  }
+  const auto hit = sceneCollision().world().lineTrace(start, end, col::Query::onChannel(ch, 0, space2D ? col::Space::Canvas2D : col::Space::World3D));
+  if (hit) {
+    out.hit = true;
+    out.name = hit->name;
+    out.point = hit->impactPoint;
+    out.normal = hit->normal;
+    out.distance = hit->distance;
+  }
+#else
+  out.error = "collision モジュールが入っていません";
+#endif
+  return out;
+}
+
+int collisionOverlapping([[maybe_unused]] devibe::nodes::NodeId a, [[maybe_unused]] devibe::nodes::NodeId b) {
+#if DEVIBE_MODULE_COLLISION
+  const auto ia = sceneCollision().bodyOf(a), ib = sceneCollision().bodyOf(b);
+  if (ia == devibe::collision::kNoBody || ib == devibe::collision::kNoBody) return -1;
+  return sceneCollision().world().overlapping(ia, ib) ? 1 : 0;
+#else
+  return -1;
+#endif
+}
+
+int collisionBodyCount() {
+#if DEVIBE_MODULE_COLLISION
+  return static_cast<int>(sceneCollision().world().bodies().size());
+#else
+  return 0;
+#endif
+}
+
+// ---------------------------------------------------------------- editor screens of the modules
+
+bool inspectorExtras([[maybe_unused]] devibe::nodes::Node& node, [[maybe_unused]] bool ja) {
+  bool done = false;
+#if DEVIBE_MODULE_COLLISION
+  done |= detail::collisionInspector(node, ja);
+#endif
+  return done;
+}
+
+void collisionSettingsWindow(bool* open, [[maybe_unused]] bool ja, [[maybe_unused]] const std::string& projectDir) {
+#if DEVIBE_MODULE_COLLISION
+  detail::collisionSettings(open, ja, projectDir);
+#else
+  if (open) *open = false;
+#endif
 }
 
 }  // namespace sandbox_modules

@@ -119,6 +119,11 @@ constexpr const char* kHelp =
     "  uiclick パス               プレイ中に UI のボタンを押す\n"
     "  modules                    入っているモジュール（2d, ui ...）\n"
     "  sound パス / expect playing パス [false]   音を鳴らす / 鳴っているか（テスト用）\n"
+    "  collision / collision show on|off     当たり判定の形の数 / ビューに形を出す\n"
+    "  trace X0 Y0 Z0 X1 Y1 Z1 [チャンネル]  線を飛ばして何に当たるか（2D は trace2d）\n"
+    "  events                     このプレイで起きた当たり判定のイベント（BeginOverlap など）\n"
+    "  expect trace ... チャンネル パス|none / expect overlap A B [false] / expect event 文字...   （テスト用）\n"
+    "  player X Y Z               プレイヤーを動かす（プレイ中。壁には止められる）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

@@ -146,6 +146,9 @@ class Editor {
   void savePrefs() const;
   Layout layout_ = Layout::Godot;
   bool showTools_ = true, showOutliner_ = true, showDetails_ = true;
+  bool showCollisionSettings_ = false;  // Project settings > Collision
+  void drawCollisionDebug();            // collision shapes as lines over the view (Show > Collision, or the selected shape)
+  ImVec2 canvasToWindow(glm::vec2 canvas) const;  // a point of the 2D canvas in window pixels (2D view, or play)
   char cmdLine_[256] = {};
   char placeFilter_[64] = {};
   int placeCategory_ = 0;

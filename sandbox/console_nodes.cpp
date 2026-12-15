@@ -279,6 +279,114 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     print("鳴らしました: " + n->path());
     return true;
   }
+  // expect near パス X Y Z 距離: the node is within that distance of the point (2D nodes: X Y, Z is not used)
+  if (c == "expect" && a.size() >= 7 && a[1] == "near") {
+    nodes::Node* n = nodeAt(a[2]);
+    if (!n) return fail("見つかりません: " + a[2]);
+    const glm::vec3 want{std::strtof(a[3].c_str(), nullptr), std::strtof(a[4].c_str(), nullptr), std::strtof(a[5].c_str(), nullptr)};
+    const float radius = std::strtof(a[6].c_str(), nullptr);
+    const bool is2D = n->isA("Node2D");
+    const glm::vec3 have = is2D ? glm::vec3(nodes::globalPosition2D(*n), want.z) : nodes::globalPosition3D(*n);
+    std::ostringstream where;
+    where << have.x << " " << have.y;
+    if (!is2D) where << " " << have.z;
+    if (glm::distance(have, want) > radius) return fail(n->path() + " は " + where.str() + " にいます（期待 " + a[3] + " " + a[4] + " " + a[5] + " から " + a[6] + " 以内）");
+    print("OK: " + n->path() + " は " + where.str());
+    return true;
+  }
+  // player X Y Z: moves the player there in play, stopped by collision shapes on the way
+  if (c == "player") {
+    if (a.size() < 4) return fail("使い方: player X Y Z（プレイ中）");
+    if (ed.mode() != Mode::Play) return fail("player はプレイ中に使います（先に play）");
+    const ecs::Entity e = scene::findPlayer(ed.reg_);
+    if (!ed.reg_.valid(e)) return fail("プレイヤーがいません（2D のシーン）");
+    const glm::vec3 target{std::strtof(a[1].c_str(), nullptr), std::strtof(a[2].c_str(), nullptr), std::strtof(a[3].c_str(), nullptr)};
+    glm::vec3& pos = ed.reg_.get<scene::Transform>(e).position;
+    sandbox_modules::collisionSync(ed.tree_);
+    pos = sandbox_modules::collisionMovePlayer(ed.tree_, pos, target);
+    std::ostringstream where;
+    where << pos.x << " " << pos.y << " " << pos.z;
+    print("プレイヤー: " + where.str());
+    return true;
+  }
+  // ---- collision (docs/collision.md)
+  if (c == "collision") {
+    // "collision show on/off": the shapes as lines in the view. Otherwise: how many shapes there are.
+    if (a.size() >= 3 && a[1] == "show") {
+      ed.show_.collision = a[2] == "on" || a[2] == "true" || a[2] == "1";
+      print(ed.show_.collision ? "コリジョンを表示します" : "コリジョンの表示をやめました");
+      return true;
+    }
+    sandbox_modules::collisionSync(ed.tree_);
+    print("当たり判定の形: " + std::to_string(sandbox_modules::collisionBodyCount()) + " 個");
+    return true;
+  }
+  // trace X0 Y0 Z0 X1 Y1 Z1 [チャンネル]   /   expect trace X0 Y0 Z0 X1 Y1 Z1 チャンネル パス|none
+  if (c == "trace" || c == "trace2d" || (c == "expect" && a.size() >= 2 && (a[1] == "trace" || a[1] == "trace2d"))) {
+    const bool expect = c == "expect";
+    const std::size_t first = expect ? 2 : 1;
+    const bool in2D = (expect ? a[1] : c) == "trace2d";
+    float f[6] = {};
+    if (a.size() < first + 6) return fail("使い方: trace X0 Y0 Z0 X1 Y1 Z1 [チャンネル]（2D は trace2d。Z は 0）");
+    for (std::size_t i = 0; i < 6; ++i) {
+      char* end = nullptr;
+      f[i] = std::strtof(a[first + i].c_str(), &end);
+      if (!end || *end != 0) return fail("数字ではありません: " + a[first + i]);
+    }
+    const std::string channel = a.size() > first + 6 ? a[first + 6] : std::string("Visibility");
+    sandbox_modules::collisionSync(ed.tree_);
+    const sandbox_modules::TraceResult r = sandbox_modules::collisionTrace({f[0], f[1], f[2]}, {f[3], f[4], f[5]}, channel, in2D);
+    if (!r.error.empty()) return fail(r.error);
+    std::ostringstream text;
+    if (r.hit) text << "当たりました: " << r.name << "  位置 " << r.point.x << " " << r.point.y << " " << r.point.z << "  向き " << r.normal.x << " "
+                    << r.normal.y << " " << r.normal.z << "  距離 " << r.distance;
+    else text << "何にも当たりませんでした";
+    if (expect) {
+      if (a.size() < first + 8) return fail("使い方: expect trace X0 Y0 Z0 X1 Y1 Z1 チャンネル パス（当たらないはずなら none）");
+      const std::string& want = a[first + 7];
+      const nodes::Node* wanted = want == "none" ? nullptr : nodeAt(want);
+      if (want != "none" && !wanted) return fail("見つかりません: " + want);
+      const bool ok = wanted ? (r.hit && r.name == wanted->path()) : !r.hit;
+      if (!ok) return fail("トレースの結果が違います（期待 " + want + "）: " + text.str());
+      print("OK: " + text.str());
+    } else {
+      print(text.str());
+    }
+    return true;
+  }
+  // expect overlap パスA パスB [false]: the two nodes' shapes overlap now (or do not)
+  if (c == "expect" && a.size() >= 4 && a[1] == "overlap") {
+    nodes::Node* x = nodeAt(a[2]);
+    nodes::Node* y = nodeAt(a[3]);
+    if (!x || !y) return fail("見つかりません");
+    const bool want = a.size() < 5 || a[4] != "false";
+    sandbox_modules::collisionSync(ed.tree_);
+    const int r = sandbox_modules::collisionOverlapping(x->id(), y->id());
+    if (r < 0) return fail("当たり判定の形がないノードです");
+    if ((r == 1) != want) return fail(x->path() + " と " + y->path() + (want ? " は重なっていません" : " が重なっています"));
+    print(std::string("OK: ") + x->path() + " と " + y->path() + (want ? " は重なっている" : " は重なっていない"));
+    return true;
+  }
+  // expect event 文字...: an event of this play whose text contains all the words (BeginOverlap Zone Player)
+  if (c == "expect" && a.size() >= 3 && a[1] == "event") {
+    for (const std::string& e : sandbox_modules::collisionEventLog()) {
+      bool all = true;
+      for (std::size_t i = 2; i < a.size(); ++i) all = all && e.find(a[i]) != std::string::npos;
+      if (all) {
+        print("OK: " + e);
+        return true;
+      }
+    }
+    std::string words;
+    for (std::size_t i = 2; i < a.size(); ++i) words += a[i] + " ";
+    return fail("そのイベントはまだ起きていません: " + words + "（起きたイベント " + std::to_string(sandbox_modules::collisionEventLog().size()) + " 件）");
+  }
+  if (c == "events") {
+    const auto& log = sandbox_modules::collisionEventLog();
+    for (const std::string& e : log) print(e);
+    print("イベント " + std::to_string(log.size()) + " 件（このプレイ中）");
+    return true;
+  }
   if (c == "expect" && a.size() >= 3 && a[1] == "playing") {
     nodes::Node* n = nodeAt(a[2]);
     if (!n) return fail("見つかりません: " + a[2]);

@@ -106,6 +106,21 @@ PropertyInfo enumProp(std::string name, int def, std::vector<std::string> names,
   return p;
 }
 
+PropertyInfo choiceProp(std::string name, std::string def, std::function<std::vector<std::string>()> choices,
+                        std::string labelJa, std::string group) {
+  PropertyInfo p = prop(std::move(name), std::move(def), std::move(labelJa), std::move(group));
+  p.hint = Hint::Choice;
+  p.choices = std::move(choices);
+  return p;
+}
+
+PropertyInfo fileProp(std::string name, std::string filter, std::string labelJa, std::string group) {
+  PropertyInfo p = prop(std::move(name), std::string{}, std::move(labelJa), std::move(group));
+  p.hint = Hint::File;
+  p.filter = std::move(filter);
+  return p;
+}
+
 ClassDB& ClassDB::instance() {
   static ClassDB db;
   return db;
@@ -170,6 +185,21 @@ bool ClassDB::registerClass(ClassInfo info) {
   }
   classes_.push_back(std::move(info));
   return true;
+}
+
+bool ClassDB::addProperty(const std::string& cls, PropertyInfo info) {
+  for (ClassInfo& c : classes_) {
+    if (c.name != cls) continue;
+    for (PropertyInfo& p : c.properties) {
+      if (p.name == info.name) {
+        p = std::move(info);
+        return true;
+      }
+    }
+    c.properties.push_back(std::move(info));
+    return true;
+  }
+  return false;
 }
 
 const ClassInfo* ClassDB::find(const std::string& name) const {

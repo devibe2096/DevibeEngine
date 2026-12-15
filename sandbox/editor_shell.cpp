@@ -281,7 +281,11 @@ void Editor::drawMenuBar(bool ja) {
     if (ImGui::MenuItem(T(ja, "ノードを追加…", "Add node..."), "Ctrl+A")) addNodePopup_ = true;
     ImGui::MenuItem(T(ja, "マス目に合わせる", "Snap to grid"), nullptr, &settings_.gridSnap);
     ImGui::Separator();
-    if (ImGui::MenuItem(T(ja, "操作の割り当て（キー・コントローラー）…", "Input map..."))) showInput_ = !showInput_;
+    if (ImGui::BeginMenu(T(ja, "プロジェクト設定", "Project settings"))) {
+      if (ImGui::MenuItem(T(ja, "コリジョン（チャンネルとプリセット）…", "Collision (channels and presets)..."))) showCollisionSettings_ = true;
+      if (ImGui::MenuItem(T(ja, "操作の割り当て（キー・コントローラー）…", "Input map..."))) showInput_ = !showInput_;
+      ImGui::EndMenu();
+    }
     ImGui::EndMenu();
   }
 

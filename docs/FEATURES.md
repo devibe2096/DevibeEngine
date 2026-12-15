@@ -54,12 +54,25 @@
 | 重いポストプロセス（SSR・SSAO・ボリュメトリックなど） | 見送り | 重い |
 | エフェクト（パーティクル） | 保留 | 候補: Niagara のような GPU パーティクル。ノードで組む編集は後で |
 
-## 物理・当たり判定
+## 物理・当たり判定（モジュール collision）
+
+Unreal Engine と同じ考え方（チャンネル・応答・プリセット）。くわしくは [collision.md](collision.md)。
 
 | 機能 | 状態 | メモ |
 |---|---|---|
 | 歩ける地形（段差・坂・壁） | あり | `walkOnTerrainSystem` |
 | マウスで物を選ぶ（レイ） | あり | |
+| チャンネルと応答（Ignore / Overlap / Block） | あり | オブジェクト用 6 種＋トレース用 2 種。プロジェクトで足せる（`collision.json`） |
+| Collision Enabled（No Collision / Query Only / Physics Only / 両方） | あり | 剛体の物理がまだないので Physics Only は今は何にも当たらない |
+| プリセット（用途の説明つき）と Custom | あり | Unreal のはじめからある 16 種。プロジェクトで作れる |
+| 形のノード（箱・球・カプセル） | あり | BoxCollision3D・SphereCollision3D・CapsuleCollision3D。親ノードが持ち主 |
+| 置いた物の当たり判定 | あり | ブロック・球・円柱・円錐・坂はその形のまま（`BlockAll`）。プレイヤーは `Pawn` |
+| LineTrace・Sweep・Overlap の問い合わせ | あり | 当たった位置・面の向き・距離。チャンネルで／プリセットの見え方で |
+| キャラクターが壁で止まる・すべる | あり | `moveAndSlide`。プレイヤーは見えない壁などで止まる |
+| BeginOverlap / EndOverlap / Hit イベント | あり | ログとメッセージに出る。スクリプトはまだない |
+| 当たり判定をビューに出す | あり | 「表示」→「コリジョン」。プレイ中も出る |
+| タグ | あり | 形ごとに名前を付けて見分ける |
+| 2D の当たり判定 | あり | BoxCollision2D・CircleCollision2D・CapsuleCollision2D（同じ仕組み） |
 | 本格的な物理（剛体・関節） | 見送り | 重い |
 
 ## 2D（モジュール 2d）
@@ -74,7 +87,8 @@
 | 描く順番（z_index・木の順） | あり | Godot と同じ（z_index は親から足し算） |
 | スプライトのアニメーション（コマ送り） | なし | |
 | タイルマップ | なし | |
-| 2D の当たり判定・物理 | なし | 本格的な物理は見送り。簡単な重なり判定はいずれ |
+| 2D の当たり判定 | あり | モジュール collision（[collision.md](collision.md)）。四角・円・カプセル、トレース、重なりイベント |
+| 2D の物理 | 見送り | 本格的な物理は入れない |
 | 2D ライト・影 | 見送り | |
 
 ## ゲームの UI（モジュール ui）

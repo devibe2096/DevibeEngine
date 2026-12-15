@@ -43,4 +43,43 @@ bool audioPlay(devibe::nodes::SceneTree& tree, devibe::nodes::NodeId id);
 bool audioPlaying(devibe::nodes::NodeId id);
 std::string audioError();
 
+// ---- collision (collision module): who touches what, like Unreal's channels and presets.
+// Reads <project>/collision.json (the project's own channels and presets).
+void collisionLoadSettings(const std::string& projectDir);
+// Makes the bodies match the node tree. Every frame in play; before asking something while editing.
+void collisionSync(const devibe::nodes::SceneTree& tree);
+void collisionReset();  // forget all bodies and overlaps (when play starts or stops)
+// Moves the 3D player's shape from `from` to `to` (feet positions), sliding along shapes that block
+// it. Returns where the feet end up (= `to` when nothing is in the way or the module is off).
+glm::vec3 collisionMovePlayer(const devibe::nodes::SceneTree& tree, glm::vec3 from, glm::vec3 to);
+// Overlaps that began or ended, and hits, since the last call: texts like "BeginOverlap: Scene/Zone <- Scene/Player".
+std::vector<std::string> collisionStep();
+// Every event text of this play (tests look into it). Emptied by collisionReset().
+const std::vector<std::string>& collisionEventLog();
+// The shapes as lines for showing collision in the view (3D: meters, 2D: canvas units).
+struct DebugLine {
+  glm::vec3 a{0.0f}, b{0.0f};
+  glm::vec4 color{1.0f};
+};
+std::vector<DebugLine> collisionLines(bool space2D, bool all, devibe::nodes::NodeId selected);
+// A line trace, for the console.
+struct TraceResult {
+  bool hit = false;
+  std::string name;  // the node's path
+  glm::vec3 point{0.0f}, normal{0.0f};
+  float distance = 0.0f;
+  std::string error;  // e.g. an unknown channel name
+};
+TraceResult collisionTrace(glm::vec3 start, glm::vec3 end, const std::string& channel, bool space2D);
+// 1 = the two nodes' shapes overlap now, 0 = they do not, -1 = one of them has no shape.
+int collisionOverlapping(devibe::nodes::NodeId a, devibe::nodes::NodeId b);
+int collisionBodyCount();
+
+// ---- editor screens of the modules (each in sandbox/<module>_editor.cpp, empty when the module is off)
+// More controls for the selected node, under its properties in the inspector (e.g. the collision
+// answers per channel). True when an edit finished (one undo step).
+bool inspectorExtras(devibe::nodes::Node& node, bool ja);
+// Project settings > Collision: the channels and presets of the project.
+void collisionSettingsWindow(bool* open, bool ja, const std::string& projectDir);
+
 }  // namespace sandbox_modules

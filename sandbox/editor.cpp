@@ -70,6 +70,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
                fs::path engineRoot, project::Project project)
     : window_(window), renderer_(renderer), imgui_(imgui), root_(std::move(engineRoot)), project_(std::move(project)) {
   sandbox_modules::registerAll();  // 2D / UI node classes (optional modules)
+  sandbox_modules::collisionLoadSettings(toUtf8(project_.dir));  // the project's own collision channels and presets
   sceneDir_ = project_.scenesDir();
   assets_ = scene::createSceneAssets(renderer_);
   scene::createGround(reg_, assets_);
@@ -567,12 +568,15 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::resetUi();
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
+    sandbox_modules::collisionReset();  // overlaps start fresh: what already touches "begins" on the first frame
+    sandbox_modules::collisionSync(tree_);
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
     // back to editing: everything returns to where it was placed
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
+    sandbox_modules::collisionReset();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -640,6 +644,17 @@ void Editor::update(float dt) {
     if (animated) world_.push(reg_, assets_, tree_);  // tweens on 3D nodes move them in the world
     sandbox_modules::audioUpdate(tree_, camera_.position(), camera_.target - camera_.position());  // the camera hears
     updatePlay(dt);
+    if (mode_ == Mode::Play) {  // (Esc in updatePlay goes back to editing)
+      // The nodes follow what moved in the world this frame (the player, a carried block), so
+      // whatever hangs under them (collision shapes, sounds ...) follows too. Leaving play puts
+      // the scene back, so this never reaches the saved scene.
+      world_.pull(reg_, tree_);
+      sandbox_modules::collisionSync(tree_);
+      for (const std::string& e : sandbox_modules::collisionStep()) {
+        std::printf("[Collision] %s\n", e.c_str());
+        setStatus(e);
+      }
+    }
   } else {
     updateEdit(dt);
   }
@@ -750,8 +765,9 @@ void Editor::updatePlay(float dt) {
   }
   scene::playerControlSystem(reg_, move, camera_.yawDeg);
   if (glm::dot(move.axis, move.axis) > 0.01f) facing_ = scene::moveDirectionFromInput(move.axis, camera_.yawDeg);
-  scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
   const ecs::Entity player = scene::findPlayer(reg_);
+  const glm::vec3 before = reg_.valid(player) ? reg_.get<scene::Transform>(player).position : glm::vec3{0.0f};
+  scene::walkOnTerrainSystem(reg_, dt, scene::kWorldHalfExtent - 0.5f);
   if (!reg_.valid(player)) return;  // a 2D or UI scene: nobody to walk
   // a simple hop on "jump" (no physics yet: up and down on a curve, landing where the ground is)
   auto& t = reg_.get<scene::Transform>(player);
@@ -765,6 +781,10 @@ void Editor::updatePlay(float dt) {
     t.position.y += hop;
     if (u >= 1.0f) jumpTime_ = -1.0f;
   }
+  // Collision shapes that block the player (invisible walls, solid trees ...): slide along them.
+  // Blocks themselves stay with the terrain rules above (steps and ramps can be walked up).
+  sandbox_modules::collisionSync(tree_);
+  t.position = sandbox_modules::collisionMovePlayer(tree_, before, t.position);
   updateCarry(keys && act.pressed("grab"));
   for (const char* name : {"jump", "confirm", "cancel", "menu", "run", "grab"}) {
     if (act.pressed(name)) {
@@ -987,9 +1007,48 @@ void Editor::render() {
 
 // ---------------------------------------------------------------- UI
 
+ImVec2 Editor::canvasToWindow(glm::vec2 canvas) const {
+  if (mode_ == Mode::Edit) return ImVec2{pan2D_.x + canvas.x * zoom2D_, pan2D_.y + canvas.y * zoom2D_};
+  // play: the canvas is fitted to the window and seen through the 2D camera (see renderCanvas)
+  const glm::vec2 fb{static_cast<float>(window_.framebufferWidth()), static_cast<float>(window_.framebufferHeight())};
+  const float dpi = fb.x / std::max(1.0f, static_cast<float>(window_.input().windowWidth()));
+  glm::vec2 viewport;
+  const glm::mat3 fit = nodes::CanvasItems::fitToWindow(fb, &viewport);
+  const glm::vec2 px = nodes::apply2D(fit * sandbox_modules::camera2D(tree_, viewport), canvas) / dpi;
+  return ImVec2{px.x, px.y};
+}
+
+void Editor::drawCollisionDebug() {
+  const nodes::NodeId selected = mode_ == Mode::Edit ? selNode_ : nodes::kNoNode;
+  if (!show_.collision && selected == nodes::kNoNode) return;
+  const bool in2D = mode_ == Mode::Edit ? view2D_ : is2DScene();
+  if (mode_ == Mode::Edit) sandbox_modules::collisionSync(tree_);  // in play the bodies are kept fresh every frame
+  const std::vector<sandbox_modules::DebugLine> lines = sandbox_modules::collisionLines(in2D, show_.collision, selected);
+  if (lines.empty()) return;
+  ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  const ImVec4 view = gameViewRect();
+  dl->PushClipRect(ImVec2{view.x, view.y}, ImVec2{view.x + view.z, view.y + view.w}, true);
+  for (const sandbox_modules::DebugLine& l : lines) {
+    ImVec2 a, b;
+    if (in2D) {
+      a = canvasToWindow(glm::vec2(l.a));
+      b = canvasToWindow(glm::vec2(l.b));
+    } else {
+      bool frontA = false, frontB = false;
+      const glm::vec2 pa = projectToScreen(l.a, &frontA), pb = projectToScreen(l.b, &frontB);
+      if (!frontA || !frontB) continue;
+      a = ImVec2{pa.x, pa.y};
+      b = ImVec2{pb.x, pb.y};
+    }
+    dl->AddLine(a, b, ImGui::ColorConvertFloat4ToU32(ImVec4{l.color.r, l.color.g, l.color.b, l.color.a}), 1.5f);
+  }
+  dl->PopClipRect();
+}
+
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
+  drawCollisionDebug();
   if (mode_ == Mode::Edit && !view2D_ && show_.markers) drawNodeMarkers();
   if (!view2D_) drawSelectedGizmo();
   // The frame (menu bar, toolbar, status bar) and the docked panels show while editing. In play
@@ -1033,6 +1092,7 @@ void Editor::drawUi() {
   if (mode_ == Mode::Edit) drawAddNodePopup(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
+  if (showCollisionSettings_ && mode_ == Mode::Edit) sandbox_modules::collisionSettingsWindow(&showCollisionSettings_, ja, toUtf8(project_.dir));
   drawViewportToolbar(ja);
   if (mode_ == Mode::Edit && !view2D_ && show_.axes) {
     // corner axes, bottom right above the status bar

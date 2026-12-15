@@ -17,6 +17,7 @@
 #include "devibe/scene/post_volume.h"
 #include "devibe/ui/theme.h"
 #include "editor.h"
+#include "modules.h"
 
 namespace devibe::app {
 
@@ -36,7 +37,10 @@ bool Editor::inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo&
   const bool isSet = n.isSet(p.name);
   if (isSet) ImGui::TextUnformatted(label.c_str());
   else ImGui::TextDisabled("%s", label.c_str());
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", p.name.c_str(), isSet ? T(ja, "\n右クリックで既定に戻す", "\nRight click: reset") : "");
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s%s%s%s", p.name.c_str(), p.noteJa.empty() ? "" : "\n", p.noteJa.c_str(),
+                      isSet ? T(ja, "\n右クリックで既定に戻す", "\nRight click: reset") : "");
+  }
   ImGui::PushID(p.name.c_str());
   if (isSet && ImGui::BeginPopupContextItem("##reset")) {
     if (ImGui::MenuItem(T(ja, "既定に戻す", "Reset to default"))) {
@@ -49,6 +53,26 @@ bool Editor::inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo&
   ImGui::SetNextItemWidth(-FLT_MIN);
   const float speed = p.step > 0.0f ? p.step : 0.01f;
   const bool ranged = p.hint == Hint::Range && p.max > p.min;
+  // a property that does not apply right now (e.g. hand-set collision answers under a preset) is grayed out
+  const bool grayed = p.enabledIf && !p.enabledIf(n);
+  ImGui::BeginDisabled(grayed);
+  if (p.hint == Hint::Choice && p.type == ValueType::String) {
+    // a string picked from a list of names (the list may change: presets of the project ...)
+    const std::string current = n.getString(p.name);
+    const std::vector<std::string> options = p.choices ? p.choices() : p.enumNames;
+    if (ImGui::BeginCombo("##v", current.c_str())) {
+      for (const std::string& option : options) {
+        if (ImGui::Selectable(option.c_str(), option == current)) {
+          n.set(p.name, option);
+          done = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return done;
+  }
   switch (p.type) {
     case ValueType::Bool: {
       bool v = n.getBool(p.name);
@@ -132,6 +156,7 @@ bool Editor::inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo&
       break;
     }
   }
+  ImGui::EndDisabled();
   ImGui::PopID();
   return done;
 }
@@ -203,6 +228,9 @@ void Editor::drawNodeInspector(bool ja) {
     }
     ImGui::PopID();
   }
+
+  // what a module adds for this node (e.g. the collision answers per channel)
+  done |= sandbox_modules::inspectorExtras(*n, ja);
 
   // values the classes do not know (a module that is switched off): kept, shown read-only
   std::vector<std::string> unknown;

@@ -10,6 +10,7 @@
 | ui | `DEVIBE_MODULE_UI` | Control・ColorRect・Panel・Label・Button・CheckBox・TextureRect・ProgressBar、VBox/HBox/Grid/Margin/Center/PanelContainer、アンカーのプリセット（`engine/modules/ui`） | なし |
 | animation | `DEVIBE_MODULE_ANIMATION` | Timer・PropertyTween（`engine/modules/animation`） | なし |
 | audio | `DEVIBE_MODULE_AUDIO` | AudioStreamPlayer・AudioStreamPlayer3D（`engine/modules/audio`）。外すと miniaudio もダウンロードしない | なし |
+| collision | `DEVIBE_MODULE_COLLISION` | 当たり判定（Unreal と同じチャンネル・応答・プリセット）。BoxCollision3D など 3D・2D の形のノード、トレース、イベント（`engine/modules/collision`、[collision.md](collision.md)） | なし |
 
 ## 外し方
 
@@ -34,7 +35,8 @@ cmake --preset default -DDEVIBE_MODULE_UI=OFF
   - リンクした側に `DEVIBE_MODULE_<名前>=1` が定義される
   - `DEPENDS` に書いたモジュールが OFF なら、CMake がはっきりエラーにする
 - `devibe_link_modules(<ターゲット>)` で、作られたモジュールを全部リンクする（エディターとテスト）
-- エディターでモジュールに触れるのは `sandbox/modules.cpp` だけ（`#if DEVIBE_MODULE_<名前>`）。ほかのエディターのコードは ClassDB と `nodes::CanvasItems` を通して、どの種類のノードでも同じに扱う
+- エディターでモジュールに触れるのは `sandbox/modules.cpp` と、モジュールごとのエディター画面 `sandbox/<名前>_editor.cpp` だけ（どちらも中身は `#if DEVIBE_MODULE_<名前>` で囲む）。ほかのエディターのコードは `modules.h` の関数と、ClassDB・`nodes::CanvasItems` を通して、どの種類のノードでも同じに扱う
+- モジュールは、もうあるクラスにプロパティを足せる（`ClassDB::addProperty`。例: collision が置いた物に「プリセット」を足す）。モジュールを外すと、その値は「知らないプロパティ」として残る
 - モジュールは起動時に `registerModule()` で、自分のノードの種類（ClassDB）と描き方（CanvasItems）を登録する
 
 ## モジュールを足すとき
@@ -44,5 +46,6 @@ cmake --preset default -DDEVIBE_MODULE_UI=OFF
 3. `engine/modules/CMakeLists.txt` に `add_subdirectory(<名前>)`（依存の順）
 4. `registerModule()` で ClassDB にクラスを登録（`module = "<名前>"` を入れる）
 5. `sandbox/modules.cpp` の `registerAll()` に `#if DEVIBE_MODULE_<名前>` で呼び出しを足す
-6. `tests/test_modules.cpp` に `#if DEVIBE_MODULE_<名前>` のテストを足す
-7. この表と [FEATURES.md](FEATURES.md) を書き足す
+6. `tests/test_modules.cpp` に `#if DEVIBE_MODULE_<名前>` のテストを足す。大きいモジュールは自分のテストファイル `tests/test_<名前>.cpp` を作り、`tests/CMakeLists.txt` に `devibe_module_test(<名前>)` と書く
+7. エディターの画面（インスペクターに足す表・専用のパネル）が要るなら `sandbox/<名前>_editor.cpp` に書き、入口を `sandbox/modules.h` に足す
+8. この表と [FEATURES.md](FEATURES.md) を書き足す
