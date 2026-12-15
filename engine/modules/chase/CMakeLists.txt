@@ -4,6 +4,10 @@ devibe_module(NAME chase
 
 if(TARGET devibe_mod_chase)
   target_link_libraries(devibe_mod_chase PRIVATE nlohmann_json::nlohmann_json)
+  # The enemy can follow a state tree when that module is built (it is not needed otherwise).
+  if(TARGET devibe_mod_statetree)
+    target_link_libraries(devibe_mod_chase PUBLIC devibe_mod_statetree)
+  endif()
 
   # The same simulation as a DLL for training (tools/chase_rl loads it with ctypes). Not with ASan:
   # Python could not load the sanitizer runtime.

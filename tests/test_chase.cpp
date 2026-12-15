@@ -181,3 +181,68 @@ TEST_CASE(learned_brain_loads_the_trained_policy) {
   for (int i = 0; i < 60; ++i) r.step(tree, 1.0f / 60.0f, {});
   CHECK(tree.findByPath("Scene/Arena/Enemy")->getVec2("position").x < 850.0f);  // it comes at you
 }
+
+#if DEVIBE_MODULE_STATETREE
+// The "ステートツリー" brain: the enemy's child StateTree picks the move with ChaseTaskMove tasks.
+//   Near (if distance < 200): straight at you; caught (high priority) -> Rest
+//   Far: stands still
+//   Rest (by transition only): stands 0.5 s, then back to the top
+TEST_CASE(state_tree_brain_picks_the_move) {
+  nodes::SceneTree tree = chaseTree({200.0f, 360.0f}, {600.0f, 360.0f});
+  nodes::Node* enemy = tree.findByPath("Scene/Arena/Enemy");
+  enemy->set("brain", 2);
+  nodes::Node* brain = tree.create("StateTree", enemy, "Brain");
+  nodes::Node* nearS = tree.create("State", brain, "Near");
+  nearS->set("enter_if", std::string{"distance < 200"});
+  tree.create("ChaseTaskMove", nearS, "Move")->set("mode", 0);
+  nodes::Node* caught = tree.create("StateTransition", nearS, "Caught");
+  caught->set("trigger", 4);
+  caught->set("event", std::string{"caught"});
+  caught->set("target_state", std::string{"Rest"});
+  caught->set("priority", 1);
+  nodes::Node* farS = tree.create("State", brain, "Far");
+  tree.create("ChaseTaskMove", farS, "Move")->set("mode", 3);
+  nodes::Node* toNear = tree.create("StateTransition", farS, "ToNear");
+  toNear->set("when", std::string{"distance < 200"});
+  toNear->set("target_state", std::string{"Near"});
+  nodes::Node* rest = tree.create("State", brain, "Rest");
+  rest->set("selection", 2);
+  nodes::Node* stand = tree.create("ChaseTaskMove", rest, "Stand");
+  stand->set("mode", 3);
+  stand->set("duration", 0.5f);
+  tree.create("StateTransition", rest, "Again")->set("target", 3);  // done is not needed: root reselects
+  tree.findByPath("Scene/Arena/Enemy/Brain/Rest/Again")->set("trigger", 1);
+
+  ChaseRunner r;
+  r.start(tree, {});
+  CHECK(r.usingStateTree() && r.stateTree().problems().empty());
+  CHECK(r.stateTree().activePathText() == "Far");
+  for (int i = 0; i < 30; ++i) r.step(tree, 1.0f / 60.0f, {});
+  CHECK(r.moveMode() == MoveMode::Stop);
+  CHECK(near(enemy->getVec2("position").x, 600.0f));  // far: it waits
+  CHECK(brain->getString("active_state") == "Far");
+  // walk toward it: it starts to chase, catches, rests
+  bool chased = false, rested = false;
+  for (int i = 0; i < 240 && !rested; ++i) {
+    r.step(tree, 1.0f / 60.0f, {1.0f, 0.0f});
+    chased = chased || r.moveMode() == MoveMode::Direct;
+    rested = r.stateTree().activePathText() == "Rest";
+  }
+  CHECK(chased && rested);
+  CHECK(tree.findByPath("Scene/Arena")->getInt("caught_count") >= 1);
+  CHECK(r.moveMode() == MoveMode::Stop);
+  r.stop();
+  CHECK(!r.usingStateTree());
+}
+
+TEST_CASE(state_tree_brain_without_a_tree_chases_straight) {
+  nodes::SceneTree tree = chaseTree({200.0f, 360.0f}, {600.0f, 360.0f});
+  nodes::Node* enemy = tree.findByPath("Scene/Arena/Enemy");
+  enemy->set("brain", 2);
+  ChaseRunner r;
+  r.start(tree, {});
+  CHECK(!r.usingStateTree());
+  for (int i = 0; i < 30; ++i) r.step(tree, 1.0f / 60.0f, {});
+  CHECK(enemy->getVec2("position").x < 600.0f);
+}
+#endif

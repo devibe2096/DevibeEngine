@@ -52,6 +52,7 @@ $env:PYTHONIOENCODING = "utf-8"
 
 - `projects/starter/scenes/chase.scene.json` … まっすぐ追う敵（プロトタイプ）
 - `projects/starter/scenes/chase_ai.scene.json` … 学習した敵
+- `projects/starter/scenes/chase_statetree.scene.json` … ステートツリーで動く敵（見えたら追う・近ければ学習した AI・見失ったらうろつく・捕まえたら 1 秒休む。[docs/statetree.md](../../docs/statetree.md)）
 - WASD・矢印・左スティックで逃げる。捕まるとはじめの場所に戻り、場（Arena）の「捕まった回数」が 1 増える
 - プレイヤーの「動かし方」を「逃げる AI」にすると、手で動かさずに眺められる
 

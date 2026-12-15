@@ -32,7 +32,8 @@
 //   --panels-demo       Fast Scene and FileSystem panels in a fresh project in the temp folder:
 //                       add scenes, pictures, duplicate, groups, reorder, check marks, edit / run,
 //                       back / forward, filter, folder colors (self test)
-//   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem (screenshots)
+//   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem,
+//                       console, statetree (screenshots)
 //   --console           no visible window: read console commands (help, status, list, place, save,
 //                       screenshot ...) line by line from the keyboard or a pipe (docs/background-dev.md)
 //   --run "a; b; c"     same, but run these commands and stop. Exit code 1 if one failed
@@ -593,7 +594,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (!opt.panel.empty()) {
-    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console"})
+    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console", "###statetree"})
       if (opt.panel == id + 3) editor.focusPanel(id);
   }
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);

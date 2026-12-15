@@ -10,7 +10,8 @@
 | ui | `DEVIBE_MODULE_UI` | Control・ColorRect・Panel・Label・Button・CheckBox・TextureRect・ProgressBar、VBox/HBox/Grid/Margin/Center/PanelContainer、アンカーのプリセット（`engine/modules/ui`） | なし |
 | animation | `DEVIBE_MODULE_ANIMATION` | Timer・PropertyTween（`engine/modules/animation`） | なし |
 | audio | `DEVIBE_MODULE_AUDIO` | AudioStreamPlayer・AudioStreamPlayer3D（`engine/modules/audio`）。外すと miniaudio もダウンロードしない | なし |
-| chase | `DEVIBE_MODULE_CHASE` | 追いかけっこ: ChaseArena2D・ChaseWall2D・ChasePlayer2D・ChaseEnemy2D、強化学習した敵（ポリシー JSON を C++ で計算）、学習用 DLL `devibe_chase_sim`（`engine/modules/chase`、[tools/chase_rl](../tools/chase_rl/README.md)） | なし |
+| statetree | `DEVIBE_MODULE_STATETREE` | ステートツリー（Unreal の StateTree の考え方）: StateTree・State・StateTask（待つ・値を入れる・イベント・ログ）・StateTransition、条件式、プレイ中の実行、エディターの「ステートツリー」タブ（[statetree.md](statetree.md)） | なし |
+| chase | `DEVIBE_MODULE_CHASE` | 追いかけっこ: ChaseArena2D・ChaseWall2D・ChasePlayer2D・ChaseEnemy2D、強化学習した敵（ポリシー JSON を C++ で計算）、学習用 DLL `devibe_chase_sim`（`engine/modules/chase`、[tools/chase_rl](../tools/chase_rl/README.md)）。statetree があれば敵を木で動かせる（ChaseTaskMove） | なし（statetree は任意） |
 
 ## 外し方
 
@@ -18,14 +19,14 @@
 cmake --preset default -DDEVIBE_MODULE_UI=OFF
 ```
 
-2D を外すなら `-DDEVIBE_MODULE_2D=OFF`、アニメーションなら `-DDEVIBE_MODULE_ANIMATION=OFF`、音なら `-DDEVIBE_MODULE_AUDIO=OFF`、追いかけっこなら `-DDEVIBE_MODULE_CHASE=OFF`。戻すときは `=ON` で同じコマンド。
+2D を外すなら `-DDEVIBE_MODULE_2D=OFF`、アニメーションなら `-DDEVIBE_MODULE_ANIMATION=OFF`、音なら `-DDEVIBE_MODULE_AUDIO=OFF`、追いかけっこなら `-DDEVIBE_MODULE_CHASE=OFF`、ステートツリーなら `-DDEVIBE_MODULE_STATETREE=OFF`。戻すときは `=ON` で同じコマンド。
 
 外したときに起きること:
 
 - そのモジュールのライブラリ（`devibe_mod_<名前>`）は作られず、どこにもリンクされない
 - エディターの「ノードを追加」にその種類が出なくなる
 - そのモジュールのノードを含むシーンを開いても、**ノードとプロパティは消えずに残る**（知らない種類として表示だけ）。モジュールを戻せばそのまま使える
-- テスト `modules` は残ったモジュールの分だけ動く。`sandbox_ui` は ui と 2d が両方あるときだけ、`sandbox_anim` は animation、`sandbox_audio` は audio、`chase`・`sandbox_chase` は chase があるときだけ
+- テスト `modules` は残ったモジュールの分だけ動く。`sandbox_ui` は ui と 2d が両方あるときだけ、`sandbox_anim` は animation、`sandbox_audio` は audio、`chase`・`sandbox_chase` は chase があるときだけ、`statetree` は statetree があるとき、`sandbox_statetree` は両方あるときだけ
 
 ## しくみ
 

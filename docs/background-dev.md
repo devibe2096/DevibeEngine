@@ -63,6 +63,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `rect パス` | UI の部品の四角（画面 1280×720 での位置と大きさ） |
 | `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
 | `modules` | 入っているモジュール |
+| `st` / `st event パス 名前` / `expect state パス 状態名` | ステートツリーの様子 / イベントを送る / その状態が動いているか（[statetree.md](statetree.md)） |
 | `sound パス` / `expect playing パス [false]` | 音のノードを鳴らす / 鳴っているか（ウィンドウなしでは無音で混ぜるだけ） |
 | `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |

@@ -142,6 +142,18 @@ if(DEVIBE_MODULE_AUDIO)
   set_tests_properties(sandbox_audio PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
 
+# State trees (statetree module): conditions, selection, tasks, transitions, the play runtime; then
+# a tree in the real editor, hidden (the chase enemy with the "ステートツリー" brain).
+if(DEVIBE_MODULE_STATETREE)
+  add_executable(test_statetree test_statetree.cpp)
+  target_link_libraries(test_statetree PRIVATE devibe_core devibe_mod_statetree)
+  devibe_set_warnings(test_statetree)
+  devibe_setup_executable(test_statetree)
+  set_target_properties(test_statetree PROPERTIES FOLDER "Tests")
+  add_test(NAME statetree COMMAND test_statetree)
+  set_tests_properties(statetree PROPERTIES LABELS "unit" TIMEOUT 60)
+endif()
+
 # The tag game (chase module): simulation, observation, policy JSON (the trained one is checked
 # against Python's answers), the nodes in play; then a round in the real editor, hidden.
 if(DEVIBE_MODULE_CHASE)
@@ -158,4 +170,13 @@ if(DEVIBE_MODULE_CHASE)
            COMMAND DevibeSandbox --run
                    "modules; open scenes/chase.scene.json; expect prop Scene/Arena/Enemy brain 0; set Scene/Arena/Player position 1040 360; play; frames 25; expect prop Scene/Arena caught_count 1; edit; expect prop Scene/Arena caught_count 0; expect prop Scene/Arena/Player position 1040 360; open scenes/chase_ai.scene.json; expect prop Scene/Arena/Enemy brain 1; play; frames 60; edit; expect prop Scene/Arena/Enemy position 1120 360")
   set_tests_properties(sandbox_chase PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+  if(DEVIBE_MODULE_STATETREE)
+    # The enemy that follows a state tree (chase_statetree.scene.json): it hunts, catches, rests 1 s
+    # (the state written on the tree node), hunts again; leaving play puts the scene back.
+    add_test(NAME sandbox_statetree
+             COMMAND DevibeSandbox --run
+                     "open scenes/chase_statetree.scene.json; expect prop Scene/Arena/Enemy brain 2; st; set Scene/Arena/Player position 1040 360; play; frames 3; expect state Scene/Arena/Enemy/Brain Hunt; frames 30; expect prop Scene/Arena caught_count 1; expect state Scene/Arena/Enemy/Brain Rest; expect prop Scene/Arena/Enemy/Brain active_state Rest; frames 52; expect state Scene/Arena/Enemy/Brain Alive; edit; st; expect prop Scene/Arena caught_count 0")
+    set_tests_properties(sandbox_statetree PROPERTIES LABELS "gpu" TIMEOUT 120)
+  endif()
 endif()

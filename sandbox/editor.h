@@ -32,6 +32,9 @@
 namespace devibe::platform {
 class Window;
 }
+namespace sandbox_modules {
+struct StateTreeView;
+}
 namespace devibe::render {
 class Renderer;
 }
@@ -156,6 +159,13 @@ class Editor {
   // scene dock and inspector (scene_dock.cpp, inspector.cpp)
   void drawSceneDock(bool ja);
   void drawNodeInspector(bool ja);
+  // state tree panel (state_tree_panel.cpp): a tab while editing, floating over the game in play
+  void drawStateTreePanel(bool ja);
+  void drawStateTreeBody(bool ja, nodes::NodeId treeId, const sandbox_modules::StateTreeView& v, bool live);
+  nodes::NodeId currentStateTree();
+  nodes::NodeId stTree_ = nodes::kNoNode;
+  nodes::NodeId stScrolledTo_ = nodes::kNoNode;  // the selected row the panel last scrolled to
+  bool showStateTree_ = true, showStateTreeOverlay_ = true;
   void drawAddNodePopup(bool ja);
   void drawSceneSettings(bool ja);
   bool inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo& p);  // true when an edit finished

@@ -1,4 +1,4 @@
-add_executable(DevibeSandbox main.cpp editor.cpp editor.h code_viewer.cpp code_viewer.h os_open.cpp os_open.h input_panel.cpp input_panel.h view_axes.cpp view_axes.h gizmo.cpp gizmo.h splash.cpp splash.h project_browser.cpp project_browser.h fast_scene_panel.cpp fast_scene_panel.h filesystem_panel.cpp filesystem_panel.h console.cpp console.h scene_dock.cpp inspector.cpp view_nav.cpp console_nodes.cpp view_2d.cpp modules.cpp modules.h)
+add_executable(DevibeSandbox main.cpp editor.cpp editor.h code_viewer.cpp code_viewer.h os_open.cpp os_open.h input_panel.cpp input_panel.h view_axes.cpp view_axes.h gizmo.cpp gizmo.h splash.cpp splash.h project_browser.cpp project_browser.h fast_scene_panel.cpp fast_scene_panel.h filesystem_panel.cpp filesystem_panel.h console.cpp console.h scene_dock.cpp inspector.cpp view_nav.cpp console_nodes.cpp view_2d.cpp modules.cpp modules.h state_tree_panel.cpp)
 target_link_libraries(DevibeSandbox PRIVATE devibe_runtime devibe_imguizmo)
 devibe_set_warnings(DevibeSandbox)
 devibe_link_modules(DevibeSandbox)

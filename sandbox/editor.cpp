@@ -563,6 +563,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::resetUi();
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
+    sandbox_modules::stateTreeStart(tree_);  // state trees with autostart (before chase: it may take one over)
     sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
@@ -571,6 +572,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
     sandbox_modules::chaseStop();
+    sandbox_modules::stateTreeStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -644,6 +646,7 @@ void Editor::update(float dt) {
       for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
         std::printf("[Chase] %s\n", e.c_str());
     }
+    for (const std::string& e : sandbox_modules::stateTreeStep(tree_, dt)) std::printf("[StateTree] %s\n", e.c_str());
     updatePlay(dt);
   } else {
     updateEdit(dt);
@@ -1024,9 +1027,12 @@ void Editor::drawUi() {
       if (showFiles_) files_->draw(ja, &showFiles_);
       focus(Console::kWindowId);
       if (showConsole_) console_->draw(ja, &showConsole_);
+      focus("###statetree");
+      if (showStateTree_) drawStateTreePanel(ja);
     }
   }
   ImGui::PopStyleColor();
+  if (mode_ == Mode::Play) drawStateTreePanel(ja);  // the running tree over the game
   drawStatusBar(ja);
   if (mode_ == Mode::Edit) drawNewCodeNotice(ja);
   drawFilePopups(ja);
@@ -1058,7 +1064,7 @@ void Editor::drawUi() {
 // The editor's layout, made again every time the editor opens (older saved layouts in imgui.ini
 // are not used for these panels). The whole window is one dock area like Unreal's editor:
 //   right, full height : 道具 | アウトライナー | Fast Scene | 詳細   (tabs)
-//   bottom             : コンテンツ | FileSystem                    (tabs)
+//   bottom             : コンテンツ | コンソール | ステートツリー     (tabs)
 //   the rest           : the game view (nothing covers it, no gaps between panels)
 // Tabs can still be dragged elsewhere while the editor is open.
 void Editor::buildDefaultDocking() {
@@ -1080,7 +1086,7 @@ void Editor::buildDefaultDocking() {
   for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
   ImGui::DockBuilderDockWindow("###details", right);
   if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
-  for (const char* w : {"###content", Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  for (const char* w : {"###content", Console::kWindowId, "###statetree"}) ImGui::DockBuilderDockWindow(w, bottom);
   ImGui::DockBuilderFinish(root);
   if (!focusPanel_) focusPanel_ = "###outliner";  // the scene tree in front at start
   focusDelay_ = 3;

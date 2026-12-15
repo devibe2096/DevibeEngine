@@ -118,6 +118,8 @@ constexpr const char* kHelp =
     "  uiclick パス               プレイ中に UI のボタンを押す\n"
     "  modules                    入っているモジュール（2d, ui ...）\n"
     "  sound パス / expect playing パス [false]   音を鳴らす / 鳴っているか（テスト用）\n"
+    "  st / st event パス 名前     ステートツリーの様子 / プレイ中の木にイベントを送る\n"
+    "  expect state パス 状態名    その状態が動いていなければ失敗（テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

@@ -17,6 +17,11 @@
 #if DEVIBE_MODULE_CHASE
 #include "devibe/chase/chase_nodes.h"
 #endif
+#if DEVIBE_MODULE_STATETREE
+#include <cstdio>
+
+#include "devibe/statetree/state_tree.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -32,6 +37,9 @@ void registerAll() {
 #endif
 #if DEVIBE_MODULE_AUDIO
   devibe::audio::registerModule();
+#endif
+#if DEVIBE_MODULE_STATETREE
+  devibe::statetree::registerModule();
 #endif
 #if DEVIBE_MODULE_CHASE
   devibe::chase::registerModule();
@@ -51,6 +59,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_AUDIO
   out.emplace_back("audio");
+#endif
+#if DEVIBE_MODULE_STATETREE
+  out.emplace_back("statetree");
 #endif
 #if DEVIBE_MODULE_CHASE
   out.emplace_back("chase");
@@ -211,6 +222,82 @@ void chaseStop() {
 #if DEVIBE_MODULE_CHASE
   chaseRunner().stop();
 #endif
+}
+
+void stateTreeStart([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_STATETREE
+  devibe::statetree::playRuntime().start(tree);
+#endif
+}
+
+std::vector<std::string> stateTreeStep([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt) {
+#if DEVIBE_MODULE_STATETREE
+  return devibe::statetree::playRuntime().step(tree, dt);
+#else
+  return {};
+#endif
+}
+
+void stateTreeStop() {
+#if DEVIBE_MODULE_STATETREE
+  devibe::statetree::playRuntime().stop();
+#endif
+}
+
+bool stateTreeAvailable() {
+#if DEVIBE_MODULE_STATETREE
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool stateTreeView([[maybe_unused]] const devibe::nodes::SceneTree& tree, [[maybe_unused]] devibe::nodes::NodeId treeNode,
+                   StateTreeView& out) {
+  out = StateTreeView{};
+#if DEVIBE_MODULE_STATETREE
+  namespace st = devibe::statetree;
+  const st::StateTreeRunner* r = st::playRuntime().runner(treeNode);
+  st::StateTreeRunner check;  // while editing: read the tree only to find what is wrong
+  if (!r) {
+    if (!check.build(tree, treeNode)) return false;
+    out.problems = check.problems();
+    for (const auto& [k, v] : st::parseParameters(tree.find(treeNode)->getString("parameters"))) out.params.emplace_back(k, v);
+    return true;
+  }
+  out.playing = true;
+  out.problems = r->problems();
+  out.status = st::statusNameJa(r->status());
+  out.activeText = r->activePathText();
+  for (int s : r->activePath()) {
+    const auto& info = r->states()[static_cast<std::size_t>(s)];
+    out.active.push_back(info.node);
+    out.stateTime[info.node] = r->timeInState(s);
+    for (int t : info.tasks) {
+      const auto& run = r->taskRun(t);
+      char buf[64];
+      if (run.status == st::Status::Running) std::snprintf(buf, sizeof(buf), "%s %.1f 秒", st::statusNameJa(run.status), run.elapsed);
+      else std::snprintf(buf, sizeof(buf), "%s", st::statusNameJa(run.status));
+      out.taskText[r->tasks()[static_cast<std::size_t>(t)].node] = buf;
+    }
+  }
+  for (const auto& [k, v] : r->params()) out.params.emplace_back(k, v);
+  out.transitions = r->transitionCount();
+  out.totalTime = r->totalTime();
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool stateTreeSend([[maybe_unused]] devibe::nodes::NodeId treeNode, [[maybe_unused]] const std::string& event) {
+#if DEVIBE_MODULE_STATETREE
+  if (auto* r = devibe::statetree::playRuntime().ownRunner(treeNode); r && r->running()) {
+    r->sendEvent(event);
+    return true;
+  }
+#endif
+  return false;
 }
 
 }  // namespace sandbox_modules
