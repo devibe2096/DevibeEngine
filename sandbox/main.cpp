@@ -19,6 +19,7 @@
 //   --lights-demo       put an evening sun, sky, a lamp and a spot light in the scene
 //   --hd2d              put an HD-2D post process volume in the scene (screenshots)
 //   --axes-back-test    self test: axis click, then middle click goes back (view and projection)
+//   --camera-demo       editor: right-drag look, fly with WASD/E, Alt orbit, W/E/R handles (self test)
 //   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
 //   --pad-demo          Play mode with a pretend Switch Pro controller (walk, jump, confirm)
 //   --look-from +y      look from an axis side, as if its ball in the corner axes was clicked
@@ -82,6 +83,7 @@ struct Options {
   bool uiDemo = false;
   bool padDemo = false;
   bool carryDemo = false;
+  bool cameraDemo = false;
   bool hd2d = false;
   bool play = false;
   bool lightsDemo = false;
@@ -119,6 +121,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--ui-demo")) o.uiDemo = true;
     else if (!std::strcmp(a, "--pad-demo")) o.padDemo = true;
     else if (!std::strcmp(a, "--carry-demo")) o.carryDemo = true;
+    else if (!std::strcmp(a, "--camera-demo")) o.cameraDemo = true;
     else if (!std::strcmp(a, "--hd2d")) o.hd2d = true;
     else if (!std::strcmp(a, "--play")) o.play = true;
     else if (!std::strcmp(a, "--lights-demo")) o.lightsDemo = true;
@@ -289,6 +292,55 @@ struct PadDemo {
   }
 };
 
+// --camera-demo: Unreal-style view controls in the editor, driven by pretend mouse and keys.
+struct CameraDemo {
+  bool lookOk = false, eyeStillOk = false, flyOk = false, upOk = false, orbitOk = false, gizmoKeysOk = false;
+  glm::vec3 eye0{0.0f}, fwd0{0.0f}, right0{0.0f}, eye1{0.0f}, target1{0.0f};
+  float yaw1 = 0.0f;
+
+  void step(int frame, app::Editor& ed, platform::Input& in) {
+    auto& cam = ed.camera();
+    auto fwd = [&] { return glm::normalize(cam.target - cam.position()); };
+    const float cx = in.windowWidth() * 0.6f, cy = in.windowHeight() * 0.5f;
+    if (frame == 1) {
+      eye0 = cam.position();
+      fwd0 = fwd();
+      right0 = glm::normalize(glm::cross(fwd0, glm::vec3{0, 1, 0}));
+    }
+    // the real cursor is read every frame: put the pretend one back each time
+    in.setMousePosition(cx + (frame >= 4 && frame < 41 ? 60.0f : 0.0f) + (frame >= 45 ? 80.0f : 0.0f), cy);
+    // right button held, mouse moves 60 px right: the view turns right, the eye stays
+    in.setMouseDown(MouseButton::Right, frame >= 2 && frame < 40);
+    if (frame == 6) {
+      lookOk = glm::dot(fwd(), right0) > 0.1f;
+      eyeStillOk = glm::distance(cam.position(), eye0) < 1e-3f;
+      eye1 = cam.position();
+    }
+    in.setDown(Key::W, frame >= 8 && frame < 20);  // fly forward
+    if (frame == 21) {
+      flyOk = glm::dot(cam.position() - eye1, fwd()) > 0.5f;
+      eye1 = cam.position();
+    }
+    in.setDown(Key::E, frame >= 22 && frame < 32);  // and up
+    if (frame == 33) upOk = cam.position().y > eye1.y + 0.5f;
+    // Alt + left drag: turn around the focus point
+    if (frame == 41) {
+      target1 = cam.target;
+      yaw1 = cam.yawDeg;
+    }
+    in.setDown(Key::LeftAlt, frame >= 42 && frame < 48);
+    in.setMouseDown(MouseButton::Left, frame >= 43 && frame < 47);
+    if (frame == 48) orbitOk = std::abs(cam.yawDeg - yaw1) > 5.0f && glm::distance(cam.target, target1) < 1e-3f;
+    // Q W E R pick the handles
+    in.setDown(Key::E, (frame >= 22 && frame < 32) || frame == 50);
+    if (frame == 51) gizmoKeysOk = ed.gizmoMode() == app::GizmoMode::Rotate;
+    in.setDown(Key::R, frame == 52);
+    if (frame == 53) gizmoKeysOk = gizmoKeysOk && ed.gizmoMode() == app::GizmoMode::Scale;
+    in.setDown(Key::W, (frame >= 8 && frame < 20) || frame == 54);
+    if (frame == 55) gizmoKeysOk = gizmoKeysOk && ed.gizmoMode() == app::GizmoMode::Move;
+  }
+};
+
 // --carry-demo: in play mode, lift the block in front with F, walk right, put it down with F.
 struct CarryDemo {
   bool liftOk = false, placeOk = false, snapOk = false, walkOk = false;
@@ -419,6 +471,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   UiDemo uiDemo;
   PadDemo padDemo;
   CarryDemo carryDemo;
+  CameraDemo cameraDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -433,6 +486,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
     if (opt.uiDemo) uiDemo.step(frame, editor, in);
     if (opt.padDemo) padDemo.step(frame, editor);
     if (opt.carryDemo) carryDemo.step(frame, editor, in);
+    if (opt.cameraDemo) cameraDemo.step(frame, editor, in);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
@@ -497,6 +551,18 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
       const bool loaded = editor.openScene(fs::absolute(opt.save));
       report("save and load gives the same scene", saved && loaded && editor.objects() == before);
     }
+  }
+  if (opt.cameraDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("camera: right drag turns the view to the right", cameraDemo.lookOk);
+    report("camera: the eye stays put while looking around", cameraDemo.eyeStillOk);
+    report("camera: right button + W flies forward", cameraDemo.flyOk);
+    report("camera: right button + E goes up", cameraDemo.upOk);
+    report("camera: Alt + left drag turns around the focus point", cameraDemo.orbitOk);
+    report("handles: E rotate, R scale, W move", cameraDemo.gizmoKeysOk);
   }
   if (opt.axesBackTest) {
     auto report = [&](const char* what, bool v) {

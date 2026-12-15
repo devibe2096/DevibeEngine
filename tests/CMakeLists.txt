@@ -73,3 +73,8 @@ set_tests_properties(sandbox_hd2d PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_lights
          COMMAND DevibeSandbox --hidden --new --lights-demo --hd2d --play --frames 10 --selftest)
 set_tests_properties(sandbox_lights PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Unreal-style view controls: right-drag look, right + W/E fly, Alt + left orbit, W/E/R handle keys.
+add_test(NAME sandbox_camera
+         COMMAND DevibeSandbox --hidden --new --camera-demo --frames 58 --selftest)
+set_tests_properties(sandbox_camera PROPERTIES LABELS "gpu" TIMEOUT 120)

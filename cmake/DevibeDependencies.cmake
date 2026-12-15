@@ -35,7 +35,13 @@ FetchContent_Declare(json
   URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 
-FetchContent_MakeAvailable(glfw glm imgui stb json)
+# ImGuizmo: move / rotate / scale handles in the 3D view (pinned commit)
+FetchContent_Declare(imguizmo
+  URL https://github.com/CedricGuillemet/ImGuizmo/archive/5b473bc30438dc128520b90b688745bca85c4a91.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR do-not-add)  # its own CMakeLists is not used: only src/ImGuizmo.cpp (devibe_imguizmo below)
+
+FetchContent_MakeAvailable(glfw glm imgui stb json imguizmo)
 
 # SDL3: game controllers (Xbox / PlayStation / Switch Pro / ...). Only its gamepad part is used;
 # the window stays on GLFW. Turn off with -DDEVIBE_WITH_SDL3=OFF.
@@ -70,6 +76,10 @@ add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+
+add_library(devibe_imguizmo STATIC ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+target_include_directories(devibe_imguizmo SYSTEM PUBLIC ${imguizmo_SOURCE_DIR}/src)
+target_link_libraries(devibe_imguizmo PUBLIC imgui)
 target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)
 target_link_libraries(imgui PUBLIC glfw)
 if(MSVC)

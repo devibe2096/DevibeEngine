@@ -501,6 +501,21 @@ void Editor::lookFromAxis(int axis, bool positive) {
   setStatus(std::string(v.nameJa) + " から見ています（軸を中クリックで元の視点に戻ります）");
 }
 
+void Editor::lookAround(glm::vec2 deltaDeg) {
+  if (deltaDeg == glm::vec2{0.0f}) return;
+  const glm::vec3 eye = camera_.position();
+  camera_.yawDeg = wrapDegrees(camera_.yawDeg - deltaDeg.x);
+  camera_.pitchDeg = std::clamp(camera_.pitchDeg + deltaDeg.y, -89.0f, 89.0f);
+  // keep the eye still: move the focus point so it sits in front of the eye again
+  camera_.target = eye - (camera_.position() - camera_.target);
+  viewTurn_.t = 1.0f;
+  beforeAxes_.reset();
+  if (orthoFromAxes_) {
+    camera_.orthographic = false;
+    orthoFromAxes_ = false;
+  }
+}
+
 void Editor::restoreViewBeforeAxes() {
   if (!beforeAxes_) return;
   const SavedView b = *beforeAxes_;
@@ -646,21 +661,58 @@ void Editor::updateEdit(float dt) {
   const bool ctrl = in.down(Key::LeftCtrl);
   const bool shift = in.down(Key::LeftShift);
 
-  // camera: WASD / arrows move the view, Q/E turn, wheel zooms, right-drag grabs the ground
-  updateCameraControls(dt, keys, mouseFree);
-  if (keys && !ctrl) {
-    const glm::vec2 axis = scene::moveAxisFromKeys(in.down(Key::W) || in.down(Key::Up), in.down(Key::S) || in.down(Key::Down),
-                                                   in.down(Key::A) || in.down(Key::Left), in.down(Key::D) || in.down(Key::Right));
+  // camera, like Unreal:
+  //   right mouse held: look around; with it WASD flies, Q/E go down/up, the wheel sets the speed
+  //   Alt + left drag: turn around the focus point / middle drag: slide (grab the ground)
+  //   wheel: zoom / arrows: slide / F: go to the selected object
+  const glm::vec2 mouse{in.mouseX(), in.mouseY()};
+  const bool wasTurning = flying_ || orbiting_;
+  const bool alt = in.down(Key::LeftAlt);
+  if (mouseFree && in.mousePressed(MouseButton::Right)) flying_ = true;
+  if (!in.mouseDown(MouseButton::Right)) flying_ = false;
+  if (mouseFree && alt && in.mousePressed(MouseButton::Left)) orbiting_ = true;
+  // the mouse movement since last frame, only while a turn was already going (no jump on press)
+  const glm::vec2 mouseDelta = wasTurning ? mouse - lastMouse_ : glm::vec2{0.0f};
+  lastMouse_ = mouse;
+  if (!in.mouseDown(MouseButton::Left)) orbiting_ = false;
+  updateCameraControls(dt, false, mouseFree && !flying_);
+  if (flying_) {
+    lookAround(mouseDelta * 0.25f);
+    if (in.scrollY() != 0.0f) flySpeed_ = std::clamp(flySpeed_ * std::pow(1.25f, in.scrollY()), 1.0f, 60.0f);
+    if (keys) {
+      const glm::vec3 eye = camera_.position();
+      const glm::vec3 fwd = glm::normalize(camera_.target - eye);
+      const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3{0.0f, 1.0f, 0.0f}));
+      glm::vec3 v{0.0f};
+      if (in.down(Key::W)) v += fwd;
+      if (in.down(Key::S)) v -= fwd;
+      if (in.down(Key::D)) v += right;
+      if (in.down(Key::A)) v -= right;
+      if (in.down(Key::E)) v.y += 1.0f;
+      if (in.down(Key::Q)) v.y -= 1.0f;
+      if (glm::dot(v, v) > 0.0f) camera_.target += glm::normalize(v) * flySpeed_ * (shift ? 2.5f : 1.0f) * dt;
+    }
+  } else if (orbiting_) {
+    camera_.yawDeg = wrapDegrees(camera_.yawDeg - mouseDelta.x * 0.3f);
+    camera_.pitchDeg = std::clamp(camera_.pitchDeg + mouseDelta.y * 0.3f, -89.0f, 89.0f);
+    viewTurn_.t = 1.0f;
+    beforeAxes_.reset();
+    if (orthoFromAxes_) {
+      camera_.orthographic = false;
+      orthoFromAxes_ = false;
+    }
+  }
+  if (keys && !ctrl && !flying_) {
+    const glm::vec2 axis = scene::moveAxisFromKeys(in.down(Key::Up), in.down(Key::Down), in.down(Key::Left), in.down(Key::Right));
     camera_.target += scene::moveDirectionFromInput(axis, camera_.yawDeg) * camera_.distance * 0.9f * dt;
   }
-  const glm::vec2 mouse{in.mouseX(), in.mouseY()};
-  if (mouseFree && in.mousePressed(MouseButton::Right)) {
+  if (mouseFree && in.mousePressed(MouseButton::Middle)) {
     if (auto hit = groundPointUnderPixel(mouse)) {
       panning_ = true;
       panAnchor_ = *hit;
     }
   }
-  if (!in.mouseDown(MouseButton::Right)) panning_ = false;
+  if (!in.mouseDown(MouseButton::Middle)) panning_ = false;
   if (panning_) {
     if (auto hit = groundPointUnderPixel(mouse)) camera_.target += panAnchor_ - *hit;
   }
@@ -685,11 +737,22 @@ void Editor::updateEdit(float dt) {
     if (ctrl && in.pressed(Key::Y) && history_.canRedo()) applyUndoState(history_.redo());
     if (ctrl && in.pressed(Key::D)) duplicateSelected();
     if (in.pressed(Key::Delete)) deleteSelected();
-    if (in.pressed(Key::R) && !ctrl) {
-      if (tool_ == Tool::Place) placeYawDeg_ = wrapDegrees(placeYawDeg_ + (shift ? -45.0f : 45.0f));
-      else rotateSelected(shift ? -45.0f : 45.0f);
+    if (!flying_ && !ctrl) {
+      // Q W E R: handles (select only / move / rotate / scale), like Unreal. In the place tool R turns the piece.
+      if (tool_ == Tool::Place) {
+        if (in.pressed(Key::R)) placeYawDeg_ = wrapDegrees(placeYawDeg_ + (shift ? -45.0f : 45.0f));
+      } else {
+        if (in.pressed(Key::Q)) gizmo_ = GizmoMode::Select;
+        if (in.pressed(Key::W)) gizmo_ = GizmoMode::Move;
+        if (in.pressed(Key::E)) gizmo_ = GizmoMode::Rotate;
+        if (in.pressed(Key::R)) gizmo_ = GizmoMode::Scale;
+      }
     }
-    if (in.pressed(Key::F) && reg_.valid(selected_)) camera_.target = reg_.get<scene::Transform>(selected_).position;
+    if (in.pressed(Key::F) && !flying_ && reg_.valid(selected_)) {
+      const auto& so = reg_.get<scene::SceneObject>(selected_);
+      camera_.target = reg_.get<scene::Transform>(selected_).position + glm::vec3{0.0f, 0.5f * so.scale.y, 0.0f};
+      camera_.distance = std::clamp(4.0f + 2.0f * std::max({so.scale.x, so.scale.y, so.scale.z}), 4.0f, 40.0f);
+    }
   }
   if (!reg_.valid(selected_)) selected_ = ecs::kNullEntity;
 
@@ -719,8 +782,8 @@ void Editor::updateEdit(float dt) {
   }
   ghost_.reset();
 
-  // select tool: click to pick, drag to move along the ground
-  if (mouseFree && in.mousePressed(MouseButton::Left)) {
+  // select tool: click to pick, drag to move along the ground (not when the click is on a handle)
+  if (mouseFree && !alt && !gizmoHot_ && in.mousePressed(MouseButton::Left)) {
     const auto pick = scene::pickObject(reg_, ray, camera_.yawDeg);
     selected_ = pick ? pick->entity : ecs::kNullEntity;
     if (pick) {
@@ -740,7 +803,9 @@ void Editor::updateEdit(float dt) {
       xz = glm::clamp(xz, glm::vec2{-scene::kWorldHalfExtent}, glm::vec2{scene::kWorldHalfExtent});
       glm::vec3& pos = reg_.get<scene::Transform>(selected_).position;
       if (xz != glm::vec2{pos.x, pos.z}) {
-        pos = {xz.x, scene::surfaceHeightAt(reg_, xz, selected_), xz.y};
+        // lights stay at their height; everything else stands on what is under it
+        const bool keepHeight = scene::prefabInfo(reg_.get<scene::SceneObject>(selected_).kind).shape == scene::PrefabShape::Light;
+        pos = {xz.x, keepHeight ? pos.y : scene::surfaceHeightAt(reg_, xz, selected_), xz.y};
         dragMoved_ = true;
       }
     }
@@ -787,6 +852,8 @@ void Editor::render() {
 
 void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
+  beginGizmoFrame();
+  drawSelectedGizmo();
   if (showPanels_) {
     drawToolPanel(ja);
     if (mode_ == Mode::Edit) drawInspector(ja);
@@ -812,6 +879,26 @@ void Editor::drawUi() {
       }
     }
   }
+}
+
+void Editor::drawSelectedGizmo() {
+  gizmoHot_ = false;
+  const bool show = mode_ == Mode::Edit && tool_ == Tool::Select && !flying_ && !dragging_ && reg_.valid(selected_);
+  if (!show) {
+    gizmoWasUsing_ = false;
+    return;
+  }
+  const int w = window_.framebufferWidth(), h = window_.framebufferHeight();
+  if (w <= 0 || h <= 0) return;
+  auto& t = reg_.get<scene::Transform>(selected_);
+  auto& so = reg_.get<scene::SceneObject>(selected_);
+  const float grid = settings_.gridSnap ? settings_.gridSize : 0.0f;
+  const GizmoResult r = drawGizmo(gizmo_, camera_.view(), camera_.projection(static_cast<float>(w) / static_cast<float>(h)),
+                                  camera_.orthographic, t.position, so.yawDeg, so.scale, grid);
+  if (r.changed) so.yawDeg = wrapDegrees(so.yawDeg);
+  gizmoHot_ = r.hovered || r.using_;
+  if (gizmoWasUsing_ && !r.using_) commitEdit();  // one undo step per drag
+  gizmoWasUsing_ = r.using_;
 }
 
 void Editor::drawToolPanel(bool ja) {
@@ -1163,11 +1250,11 @@ void Editor::drawStatusBar(bool ja) {
     hint = T(ja, "プレイ中: WASD・左スティック 移動 / Shift 走る / Space ジャンプ / F ブロックを持つ・置く / Q,E・右スティック カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
              "Play: WASD move / Shift run / Q,E camera / Esc or Tab back to edit");
   } else if (tool_ == Tool::Place) {
-    hint = T(ja, "置く: 左クリックで置く（積み重ねOK）/ R 向き / Esc 選ぶ道具へ / 右ドラッグ・WASD で視点移動 / ホイール ズーム",
-             "Place: left click / R rotate / Esc stop / right-drag or WASD pan / wheel zoom");
+    hint = T(ja, "置く: 左クリックで置く（積み重ねOK）/ R 向き / Esc 選ぶ道具へ / 右ボタン押しながら WASD・Q/E で飛ぶ / 中ドラッグ 移動 / Alt+左ドラッグ 回る / ホイール ズーム",
+             "Place: left click / R rotate / Esc stop / hold right + WASD/QE fly / middle-drag pan / Alt+left orbit / wheel zoom");
   } else {
-    hint = T(ja, "選ぶ: クリックで選ぶ・ドラッグで動かす / R 回す / Del 消す / Ctrl+D 複製 / 右ドラッグ・WASD 視点 / F1 パネル / F2 コード",
-             "Select: click, drag to move / R rotate / Del delete / Ctrl+D duplicate / right-drag pan");
+    hint = T(ja, "選ぶ: クリックで選ぶ / W 移動・E 回転・R 大きさ・Q 選ぶだけ / F 選んだ物へ / 右ボタン押しながら WASD・Q/E で飛ぶ / 中ドラッグ 移動 / Alt+左ドラッグ 回る / Del 消す / Ctrl+D 複製",
+             "Select: click / W move, E rotate, R scale, Q select / F focus / hold right + WASD/QE fly / middle-drag pan / Alt+left orbit");
   }
   if (statusTime_ > 0.0f && !status_.empty()) {
     ImGui::TextColored(ImVec4{1.0f, 0.85f, 0.4f, 1.0f}, "%s", status_.c_str());

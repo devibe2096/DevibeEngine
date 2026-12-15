@@ -17,6 +17,7 @@
 #include "devibe/scene/camera.h"
 #include "devibe/scene/scene_data.h"
 #include "devibe/scene/scene_world.h"
+#include "gizmo.h"
 
 namespace devibe::platform {
 class Window;
@@ -125,6 +126,20 @@ class Editor {
   float dragPlaneY_ = 0.0f;
   glm::vec2 dragOffset_{0.0f};
   bool panning_ = false;
+  // Unreal-style view controls and handles
+  bool flying_ = false;    // right mouse held: look around, WASD flies, Q/E down/up
+  bool orbiting_ = false;  // Alt + left drag: turn around the focus point
+  glm::vec2 lastMouse_{0.0f};
+  float flySpeed_ = 6.0f;  // meters per second (mouse wheel while flying changes it)
+  GizmoMode gizmo_ = GizmoMode::Move;
+  bool gizmoHot_ = false;   // last frame the mouse was on a handle or dragging one
+  bool gizmoWasUsing_ = false;
+  void lookAround(glm::vec2 deltaDeg);
+  void drawSelectedGizmo();  // turn the view, the eye stays where it is
+ public:
+  GizmoMode gizmoMode() const { return gizmo_; }
+  bool flying() const { return flying_; }
+ private:
   glm::vec3 panAnchor_{0.0f};
   bool uniformScale_ = true;
 
