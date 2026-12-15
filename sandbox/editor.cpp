@@ -23,6 +23,12 @@
 
 namespace devibe::app {
 namespace {
+constexpr float kRightColumn = 330.0f;    // outliner and details width
+constexpr float kOutlinerHeight = 230.0f;
+constexpr float kContentHeight = 190.0f;  // content browser at the bottom
+}  // namespace
+
+namespace {
 
 namespace fs = std::filesystem;
 using platform::Key;
@@ -458,6 +464,7 @@ void Editor::update(float dt) {
   if (!typing) {
     if (in.pressed(Key::Tab) && !hud_.wantsKeyboard()) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
     if (in.pressed(Key::F1)) showPanels_ = !showPanels_;
+    if (in.down(Key::LeftCtrl) && in.pressed(Key::Space)) showContent_ = !showContent_;
     if (in.pressed(Key::F2)) showCodeViewer(!showCode_);
     if (ctrl && in.pressed(Key::S)) {
       if (currentFile_.empty()) saveAsPopup_ = true;
@@ -856,7 +863,11 @@ void Editor::drawUi() {
   drawSelectedGizmo();
   if (showPanels_) {
     drawToolPanel(ja);
-    if (mode_ == Mode::Edit) drawInspector(ja);
+    if (mode_ == Mode::Edit) {
+      drawOutliner(ja);
+      drawInspector(ja);
+      if (showContent_) drawContentBrowser(ja);
+    }
   }
   drawStatusBar(ja);
   drawFilePopups(ja);
@@ -866,7 +877,10 @@ void Editor::drawUi() {
     // corner axes, bottom right above the status bar
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float r = 46.0f;
-    const glm::vec2 center{vp->WorkPos.x + vp->WorkSize.x - r - 30.0f, vp->WorkPos.y + vp->WorkSize.y - r - 70.0f};
+    // left of the right-hand column (outliner / details), above the content browser
+    const float right = showPanels_ ? kRightColumn + 20.0f : 0.0f;
+    const float bottom = showPanels_ && showContent_ ? kContentHeight + 10.0f : 0.0f;
+    const glm::vec2 center{vp->WorkPos.x + vp->WorkSize.x - right - r - 30.0f, vp->WorkPos.y + vp->WorkSize.y - bottom - r - 70.0f};
     bool middle = false;
     const auto v = drawViewAxes(camera_.view(), center, r, ja, &middle);
     if (middle) restoreViewBeforeAxes();
@@ -1154,13 +1168,113 @@ void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
   ImGui::PopItemWidth();
 }
 
-void Editor::drawInspector(bool ja) {
+void Editor::drawOutliner(bool ja) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 10}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
+  ImGui::SetNextWindowSize(ImVec2{kRightColumn, kOutlinerHeight}, ImGuiCond_FirstUseEver);
+  ImGui::Begin(T(ja, "アウトライナー###outliner", "Outliner###outliner"), nullptr, ImGuiWindowFlags_NoCollapse);
+  ImGui::SetNextItemWidth(-1);
+  ImGui::InputTextWithHint("##filter", T(ja, "名前で絞り込む", "Search"), outlinerFilter_, sizeof(outlinerFilter_));
+  const std::string filter = outlinerFilter_;
+  const auto entities = scene::objectEntities(reg_);
+  ImGui::BeginChild("##list");
+  std::array<int, static_cast<std::size_t>(PrefabKind::Count)> counts{};
+  for (ecs::Entity e : entities) {
+    const auto& so = reg_.get<scene::SceneObject>(e);
+    const int n = ++counts[static_cast<std::size_t>(so.kind)];
+    const std::string name = std::string(label(ja, so.kind)) + " " + std::to_string(n);
+    if (!filter.empty() && name.find(filter) == std::string::npos) continue;
+    ImGui::PushID(static_cast<int>(e));
+    if (ImGui::Selectable(name.c_str(), e == selected_, ImGuiSelectableFlags_AllowDoubleClick)) {
+      selected_ = e;
+      tool_ = Tool::Select;
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) camera_.target = reg_.get<scene::Transform>(e).position;
+    }
+    if (e == selected_ && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  ImGui::End();
+}
+
+void Editor::drawContentBrowser(bool ja) {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  const float left = 310.0f, right = kRightColumn + 20.0f;
+  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + left, vp->WorkPos.y + vp->WorkSize.y - 34.0f}, ImGuiCond_FirstUseEver, ImVec2{0, 1});
+  ImGui::SetNextWindowSize(ImVec2{std::max(300.0f, vp->WorkSize.x - left - right), kContentHeight}, ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin(T(ja, "コンテンツ (Ctrl+Space)###content", "Content (Ctrl+Space)###content"), &showContent_,
+                    ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();
+    return;
+  }
+  assetsAge_ += ImGui::GetIO().DeltaTime;
+  if (assetsAge_ > 3.0f) {  // files may come and go outside the editor: read the folders again now and then
+    assets_list_ = project::listAssets(project_);
+    assetsAge_ = 0.0f;
+  }
+  const auto& folders = project::standardFolders();
+  // folders on the left
+  ImGui::BeginChild("##folders", ImVec2{150, 0}, ImGuiChildFlags_Borders);
+  if (ImGui::Selectable(T(ja, "すべて", "All"), contentFolder_ < 0)) contentFolder_ = -1;
+  for (std::size_t i = 0; i < folders.size(); ++i) {
+    int count = 0;
+    for (const auto& a : assets_list_) count += a.kind == folders[i].kind ? 1 : 0;
+    const std::string text = std::string(ja ? folders[i].labelJa : folders[i].folder) + " (" + std::to_string(count) + ")";
+    if (ImGui::Selectable(text.c_str(), contentFolder_ == static_cast<int>(i))) contentFolder_ = static_cast<int>(i);
+  }
+  ImGui::EndChild();
+  ImGui::SameLine();
+  // files on the right, as tiles
+  ImGui::BeginChild("##files", ImVec2{0, 0});
+  if (ImGui::SmallButton(T(ja, "フォルダを開く", "Open folder"))) {
+    openWithSystem(contentFolder_ >= 0 ? project_.dir / folders[static_cast<std::size_t>(contentFolder_)].folder : project_.dir);
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton(T(ja, "読み直す", "Refresh"))) assetsAge_ = 1e9f;
+  ImGui::SameLine();
+  ImGui::TextDisabled("%s", T(ja, "ダブルクリックで開く（シーンはこのエディターで、他はいつものアプリで）",
+                              "Double-click: scenes open here, other files in their usual app"));
+  const float tileW = 150.0f;
+  const int perRow = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (tileW + 8.0f)));
+  int shown = 0;
+  for (const auto& a : assets_list_) {
+    if (contentFolder_ >= 0 && a.kind != folders[static_cast<std::size_t>(contentFolder_)].kind) continue;
+    const std::string name = toUtf8(a.relative.filename());
+    if (name == ".gitkeep") continue;
+    if (shown % perRow != 0) ImGui::SameLine();
+    ++shown;
+    ImGui::PushID(toUtf8(a.relative).c_str());
+    const bool isScene = a.kind == project::AssetKind::Scene;
+    ImGui::Button((name + "##tile").c_str(), ImVec2{tileW, 44});
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s\n%.1f KB", toUtf8(a.relative).c_str(), static_cast<double>(a.bytes) / 1024.0);
+      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        const fs::path full = project_.dir / a.relative;
+        if (!isScene) {
+          openWithSystem(full);
+        } else if (dirty_ && pendingOpen_ != full) {
+          pendingOpen_ = full;
+          setStatus("保存していない変更があります。もう一度ダブルクリックすると、保存せずに開きます");
+        } else {
+          pendingOpen_.clear();
+          openScene(full);
+        }
+      }
+    }
+    ImGui::PopID();
+  }
+  if (shown == 0) ImGui::TextDisabled("%s", T(ja, "（ここにはまだファイルがありません）", "(no files here yet)"));
+  ImGui::EndChild();
+  ImGui::End();
+}
+
+void Editor::drawInspector(bool ja) {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 20 + kOutlinerHeight}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
   const bool volume = reg_.valid(selected_) && reg_.has<scene::PostVolume>(selected_);
-  const float width = volume ? 430.0f : 330.0f;  // the volume's labels are longer
-  ImGui::SetNextWindowSizeConstraints(ImVec2{width, 0}, ImVec2{width, vp->WorkSize.y - 60.0f});
-  ImGui::Begin(T(ja, "選んだ物###inspector", "Selected###inspector"), nullptr,
+  const float width = volume ? 430.0f : kRightColumn;  // the volume's labels are longer
+  ImGui::SetNextWindowSizeConstraints(ImVec2{width, 0}, ImVec2{width, vp->WorkSize.y - kOutlinerHeight - 70.0f});
+  ImGui::Begin(T(ja, "詳細（選んだ物）###details", "Details###details"), nullptr,
                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
 
   if (!reg_.valid(selected_)) {

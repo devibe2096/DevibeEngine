@@ -154,6 +154,18 @@ class Editor {
 
   // ui
   bool showPanels_ = true;
+  // Unreal-like layout: outliner and details on the right, content browser at the bottom
+  bool showContent_ = true;
+  int contentFolder_ = -1;  // index into project::standardFolders(), -1 = everything
+  std::vector<project::Asset> assets_list_;
+  float assetsAge_ = 1e9f;  // seconds since the list was read
+  std::filesystem::path pendingOpen_;    // a scene to open on the second double-click when there are unsaved changes
+  char outlinerFilter_[64] = {};
+  void drawOutliner(bool ja);
+  void drawContentBrowser(bool ja);
+ public:
+  void showContentBrowser(bool show) { showContent_ = show; }
+ private:
   bool showCode_ = false;
   std::string status_;
   float statusTime_ = 0.0f;
