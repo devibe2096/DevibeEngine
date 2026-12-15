@@ -6,7 +6,7 @@
 
 | やりたいこと | 方法 |
 |---|---|
-| エディターを開く | `run.bat` をダブルクリック（コードが変わったときだけビルド）。2 回目からは「Devibe Engine」ショートカットでも開ける |
+| エディターを開く | 「Devibe Engine」ショートカット（このフォルダーとデスクトップ）か `run.bat` をダブルクリック。どちらもコードが exe より新しければビルドしてから開くので、いつも最新のエンジンが開く |
 | 自動テスト（メモリ検査つき） | `test.bat` をダブルクリック |
 | 自動で歩かせて画面を保存 | `powershell -File scripts\dev.ps1 screenshot` → `build\screenshot.png` |
 | コマンドで動かす（ウィンドウなし） | `powershell -File scripts\dev.ps1 console -Commands "status; list"` |

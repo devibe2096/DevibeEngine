@@ -4,7 +4,7 @@
 
 | だれ | 使うフォルダー | 入口 |
 |---|---|---|
-| R（エディターを使う） | `build\default`（Release） | `run.bat` / 「Devibe Engine」ショートカット |
+| R（エディターを使う） | `build\default`（Release） | `run.bat` / 「Devibe Engine」ショートカット（`dev.ps1 launch` を通るので、古ければビルドしてから開く） |
 | AI・テスト（裏で開発） | `build\dev`（Debug・Release）と `build\asan` | `scripts\dev.ps1 dev / test / screenshot / console` |
 
 - 起動中のエディターは `build\default\bin\Release\DevibeSandbox.exe` をつかんだままになる。
