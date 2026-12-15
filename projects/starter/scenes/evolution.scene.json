@@ -1,0 +1,101 @@
+{
+  "format": "devibe-scene",
+  "version": 1,
+  "nodes": {
+    "format": "devibe-nodes",
+    "version": 1,
+    "root": {
+      "id": 1,
+      "name": "Scene",
+      "type": "Node2D",
+      "children": [
+        {
+          "id": 2,
+          "name": "Pond",
+          "type": "EvoPond2D",
+          "props": {
+            "position": [
+              14.0,
+              64.0
+            ]
+          }
+        },
+        {
+          "id": 3,
+          "name": "Chart",
+          "type": "EvoChart2D",
+          "props": {
+            "position": [
+              966.0,
+              64.0
+            ]
+          }
+        },
+        {
+          "id": 4,
+          "name": "Genes",
+          "type": "EvoGenes2D",
+          "props": {
+            "position": [
+              966.0,
+              214.0
+            ]
+          }
+        },
+        {
+          "id": 5,
+          "name": "Gallery",
+          "type": "EvoGallery2D",
+          "props": {
+            "position": [
+              14.0,
+              512.0
+            ]
+          }
+        },
+        {
+          "id": 6,
+          "name": "Settings",
+          "type": "EvoSettings2D",
+          "props": {
+            "position": [
+              966.0,
+              512.0
+            ]
+          }
+        },
+        {
+          "id": 7,
+          "name": "Controls",
+          "type": "EvoControls2D",
+          "props": {
+            "position": [
+              14.0,
+              10.0
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "objects": [],
+  "settings": {
+    "camera": {
+      "distance": 11.0,
+      "followSharpness": 8.0,
+      "fov": 40.0,
+      "orthoHeight": 12.0,
+      "orthographic": false,
+      "pitch": 50.0,
+      "yaw": 45.0
+    },
+    "editor": {
+      "gridSize": 0.5,
+      "gridSnap": true
+    },
+    "player": {
+      "runMultiplier": 1.8,
+      "speed": 5.0
+    }
+  }
+}

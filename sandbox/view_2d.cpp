@@ -243,6 +243,8 @@ void Editor::updateGameUi() {
   p.down = in.mouseDown(MouseButton::Left);
   p.pressed = in.mousePressed(MouseButton::Left);
   p.released = in.mouseReleased(MouseButton::Left);
+  gamePointer_ = p.position;
+  gamePointerPressed_ = p.pressed;
   for (const std::string& name : sandbox_modules::uiPointer(tree_, p)) {
     std::printf("[UI] pressed %s\n", name.c_str());
     ++uiClicks_;

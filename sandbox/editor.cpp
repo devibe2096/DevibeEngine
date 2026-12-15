@@ -563,6 +563,8 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
     sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
+    sandbox_modules::evoStart(tree_);  // an evolution pond (EvoPond2D), if the scene has one
+    if (sandbox_modules::evoActive()) hud_.visible = false;  // the pond is a whole screen of its own (F3 shows the HUD)
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
@@ -570,6 +572,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
     sandbox_modules::chaseStop();
+    sandbox_modules::evoStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -643,6 +646,9 @@ void Editor::update(float dt) {
       for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
         std::printf("[Chase] %s\n", e.c_str());
     }
+    // the evolution pond: its own buttons and creatures answer the mouse (same pointer as the game UI)
+    for (const std::string& e : sandbox_modules::evoStep(tree_, dt, gamePointer_, gamePointerPressed_ && !typing))
+      std::printf("[Evo] %s\n", e.c_str());
     updatePlay(dt);
   } else {
     updateEdit(dt);

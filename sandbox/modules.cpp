@@ -17,6 +17,9 @@
 #if DEVIBE_MODULE_CHASE
 #include "devibe/chase/chase_nodes.h"
 #endif
+#if DEVIBE_MODULE_EVOLUTION
+#include "devibe/evo/evo_nodes.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -36,6 +39,9 @@ void registerAll() {
 #if DEVIBE_MODULE_CHASE
   devibe::chase::registerModule();
 #endif
+#if DEVIBE_MODULE_EVOLUTION
+  devibe::evo::registerModule();
+#endif
 }
 
 std::vector<std::string> enabledNames() {
@@ -54,6 +60,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_CHASE
   out.emplace_back("chase");
+#endif
+#if DEVIBE_MODULE_EVOLUTION
+  out.emplace_back("evolution");
 #endif
   return out;
 }
@@ -210,6 +219,44 @@ std::vector<std::string> chaseStep([[maybe_unused]] devibe::nodes::SceneTree& tr
 void chaseStop() {
 #if DEVIBE_MODULE_CHASE
   chaseRunner().stop();
+#endif
+}
+
+#if DEVIBE_MODULE_EVOLUTION
+namespace {
+devibe::evo::EvoRunner& evoRunner() {
+  static devibe::evo::EvoRunner r;
+  return r;
+}
+}  // namespace
+#endif
+
+void evoStart([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_EVOLUTION
+  evoRunner().start(tree);
+#endif
+}
+
+std::vector<std::string> evoStep([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt,
+                                 [[maybe_unused]] glm::vec2 pointer, [[maybe_unused]] bool pressed) {
+#if DEVIBE_MODULE_EVOLUTION
+  return evoRunner().step(tree, dt, pointer, pressed);
+#else
+  return {};
+#endif
+}
+
+void evoStop() {
+#if DEVIBE_MODULE_EVOLUTION
+  evoRunner().stop();
+#endif
+}
+
+bool evoActive() {
+#if DEVIBE_MODULE_EVOLUTION
+  return evoRunner().active();
+#else
+  return false;
 #endif
 }
 

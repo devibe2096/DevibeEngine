@@ -159,3 +159,20 @@ if(DEVIBE_MODULE_CHASE)
                    "modules; open scenes/chase.scene.json; expect prop Scene/Arena/Enemy brain 0; set Scene/Arena/Player position 1040 360; play; frames 25; expect prop Scene/Arena caught_count 1; edit; expect prop Scene/Arena caught_count 0; expect prop Scene/Arena/Player position 1040 360; open scenes/chase_ai.scene.json; expect prop Scene/Arena/Enemy brain 1; play; frames 60; edit; expect prop Scene/Arena/Enemy position 1120 360")
   set_tests_properties(sandbox_chase PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
+
+# The evolution pond (evolution module): the algorithm, the simulation, the nodes in play; then
+# three generations fast-forwarded in the real editor, hidden.
+if(DEVIBE_MODULE_EVOLUTION)
+  add_executable(test_evolution test_evolution.cpp)
+  target_link_libraries(test_evolution PRIVATE devibe_core devibe_mod_evolution)
+  devibe_set_warnings(test_evolution)
+  devibe_setup_executable(test_evolution)
+  set_target_properties(test_evolution PROPERTIES FOLDER "Tests")
+  add_test(NAME evolution COMMAND test_evolution)
+  set_tests_properties(evolution PROPERTIES LABELS "unit" TIMEOUT 120)
+
+  add_test(NAME sandbox_evolution
+           COMMAND DevibeSandbox --run
+                   "modules; open scenes/evolution.scene.json; expect prop Scene/Controls size 1252 44; expect prop Scene/Pond generation 1; set Scene/Pond fast_forward 3; play; frames 400; expect prop Scene/Pond fast_forward 0; expect prop Scene/Pond generation 4; frames 30; screenshot ${CMAKE_CURRENT_BINARY_DIR}/evolution_shot.png; edit; expect prop Scene/Pond generation 1")
+  set_tests_properties(sandbox_evolution PROPERTIES LABELS "gpu" TIMEOUT 180)
+endif()

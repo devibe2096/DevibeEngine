@@ -96,7 +96,7 @@ engine/
   src/platform/                    ウィンドウとキーボード（GLFW）
   include/devibe/nodes/             ノードの木（Godot 風）・種類とプロパティの一覧（ClassDB）・2D/UI の描く順番
   include/devibe/scene/node_world.h ノードの木と 3D の世界（ECS）をつなぐ
-engine/modules/                    外せる機能（2d・ui・animation・audio）。外し方は docs/modules.md
+engine/modules/                    外せる機能（2d・ui・animation・audio・chase・evolution）。外し方は docs/modules.md
 sandbox/editor.cpp                 シーンエディタ（配置ツール・保存）
 sandbox/scene_dock.cpp, inspector.cpp  シーンドックとインスペクター
 sandbox/view_nav.cpp, view_2d.cpp  3D ビューのカメラ（Godot 風）と 2D ビュー
@@ -124,6 +124,9 @@ tests/                             自動テスト（CTest）
 - `sandbox_export`: 本物のエディタで書き出して、読み戻すと同じシーンになるか。
 - `sandbox_editor_mouse`: 本物のエディタを見えない窓で起動し、マウス操作をまねて「置く→クリックで選ぶ→戻す→やり直す→ドラッグで動かす→保存して読み込み直す」を確かめる。
 - `asan_catches_memory_bug`（メモリ検査ビルドのみ）: わざとメモリを壊すプログラムを ASan が止められるか確かめる。検査器が効いている証拠。
+
+- `evolution`: 進化の池。同じ種なら同じ進化になること、上位が残ること、お気に入りが必ず親になること、世代が進むと平均が上がること、プレイ中の世代交代・早送り・ボタン。
+- `sandbox_evolution`: 本物のエディターを見えない窓で動かし、進化の池を 3 世代早送りする。
 
 ## 使っているライブラリ（自動ダウンロード、バージョン固定）
 

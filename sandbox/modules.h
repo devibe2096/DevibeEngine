@@ -49,4 +49,11 @@ void chaseStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
 std::vector<std::string> chaseStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 moveAxis, bool& changed);
 void chaseStop();
 
+// The evolution pond in play (evolution module). pointer: canvas units; pressed: the left button
+// went down this frame. evoStep returns texts like "generation 3: best 12.3 mean 5.1".
+void evoStart(devibe::nodes::SceneTree& tree);
+std::vector<std::string> evoStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 pointer, bool pressed);
+void evoStop();
+bool evoActive();  // a pond is running (its own screen replaces the default game HUD)
+
 }  // namespace sandbox_modules

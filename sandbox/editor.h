@@ -216,6 +216,10 @@ class Editor {
   bool drag2DMoved_ = false;
   canvas::DrawList canvasList_;
   int uiClicks_ = 0;
+  // The mouse on the game screen in play (canvas units), kept by updateGameUi for modules that
+  // draw their own clickable parts (the evolution pond).
+  glm::vec2 gamePointer_{0.0f};
+  bool gamePointerPressed_ = false;
   static bool isCanvasNode(const nodes::Node& n);
   void updateView2D(bool keys, bool mouseFree);
   glm::mat3 view2DMatrix() const;  // canvas units -> window pixels
