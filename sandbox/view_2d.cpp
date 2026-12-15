@@ -248,6 +248,7 @@ void Editor::updateGameUi() {
     ++uiClicks_;
     setStatus("ボタン「" + name + "」が押されました");
   }
+  sandbox_modules::breedingPointer(tree_, p);  // the breeding lab draws and clicks its own buttons
 }
 
 // The 2D / 3D switch at the top middle of the view (Godot's workspace buttons).

@@ -268,6 +268,15 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     for (const std::string& name : clicked) print("押されました: " + name);
     return true;
   }
+  // The breeding lab in play: "lab pick 2", "lab breed", "lab next" ... (docs/breeding.md)
+  if (c == "lab") {
+    std::string line;
+    for (std::size_t i = 1; i < a.size(); ++i) line += (i > 1 ? " " : "") + a[i];
+    std::string out;
+    if (!sandbox_modules::breedingCommand(ed.tree_, line, out)) return fail(out);
+    print(out);
+    return true;
+  }
   if (c == "sound") {
     if (a.size() < 2) return fail("使い方: sound パス（音のノードを鳴らす）");
     nodes::Node* n = nodeAt(a[1]);

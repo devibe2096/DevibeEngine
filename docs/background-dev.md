@@ -63,6 +63,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
 | `modules` | 入っているモジュール |
 | `sound パス` / `expect playing パス [false]` | 音のノードを鳴らす / 鳴っているか（ウィンドウなしでは無音で混ぜるだけ） |
+| `lab コマンド` | プレイ中のブリードラボを動かす（`lab pick 2` / `lab breed` / `lab next` / `lab skip 5` …。一覧は [breeding.md](breeding.md)） |
 | `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |
 | `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |

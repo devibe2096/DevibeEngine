@@ -563,6 +563,8 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
     sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
+    sandbox_modules::breedingStart(tree_);  // a breeding lab (BreedingLab2D), if the scene has one
+    if (sandbox_modules::breedingActive()) hud_.visible = false;  // the lab is a whole screen of its own (F3 shows the sample UI)
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
@@ -570,6 +572,7 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
     sandbox_modules::chaseStop();
+    sandbox_modules::breedingStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -643,6 +646,7 @@ void Editor::update(float dt) {
       for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
         std::printf("[Chase] %s\n", e.c_str());
     }
+    for (const std::string& e : sandbox_modules::breedingStep(tree_, dt)) std::printf("[Breeding] %s\n", e.c_str());
     updatePlay(dt);
   } else {
     updateEdit(dt);
@@ -1124,6 +1128,22 @@ void Editor::drawToolPanel(bool ja) {
   if (mode_ == Mode::Play) {
     // While playing, the game's own UI owns the top of the screen: keep the editor small, bottom left.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
+    if (sandbox_modules::breedingActive()) {
+      // The breeding lab fills the screen with its own UI: only the way back, in a free place of its top bar.
+      const glm::vec2 fb{static_cast<float>(window_.framebufferWidth()), static_cast<float>(window_.framebufferHeight())};
+      const float dpi = fb.x / std::max(1.0f, static_cast<float>(window_.input().windowWidth()));
+      const glm::vec2 at = nodes::apply2D(nodes::CanvasItems::fitToWindow(fb), sandbox_modules::breedingFreeSpot()) / dpi;
+      ImGui::SetNextWindowPos(ImVec2{vp->Pos.x + at.x, vp->Pos.y + at.y}, ImGuiCond_Always);
+      ImGui::SetNextWindowBgAlpha(0.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
+      ImGui::Begin("##playbar_lab", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                       ImGuiWindowFlags_NoSavedSettings);
+      if (ImGui::Button(T(ja, "編集に戻る (Tab)", "Back to edit (Tab)"))) setMode(Mode::Edit);
+      ImGui::End();
+      ImGui::PopStyleVar();
+      return;
+    }
     ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + 10, vp->WorkPos.y + vp->WorkSize.y - 40}, ImGuiCond_Always, ImVec2{0, 1});
     ImGui::Begin("##playbar", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |

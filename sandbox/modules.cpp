@@ -17,6 +17,9 @@
 #if DEVIBE_MODULE_CHASE
 #include "devibe/chase/chase_nodes.h"
 #endif
+#if DEVIBE_MODULE_BREEDING
+#include "devibe/breeding/breeding_lab.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -36,6 +39,9 @@ void registerAll() {
 #if DEVIBE_MODULE_CHASE
   devibe::chase::registerModule();
 #endif
+#if DEVIBE_MODULE_BREEDING
+  devibe::breeding::registerModule();
+#endif
 }
 
 std::vector<std::string> enabledNames() {
@@ -54,6 +60,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_CHASE
   out.emplace_back("chase");
+#endif
+#if DEVIBE_MODULE_BREEDING
+  out.emplace_back("breeding");
 #endif
   return out;
 }
@@ -210,6 +219,66 @@ std::vector<std::string> chaseStep([[maybe_unused]] devibe::nodes::SceneTree& tr
 void chaseStop() {
 #if DEVIBE_MODULE_CHASE
   chaseRunner().stop();
+#endif
+}
+
+#if DEVIBE_MODULE_BREEDING
+namespace {
+devibe::breeding::BreedingRunner& breedingRunner() {
+  static devibe::breeding::BreedingRunner r;
+  return r;
+}
+}  // namespace
+#endif
+
+void breedingStart([[maybe_unused]] devibe::nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_BREEDING
+  breedingRunner().start(tree);
+#endif
+}
+
+std::vector<std::string> breedingStep([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt) {
+#if DEVIBE_MODULE_BREEDING
+  return breedingRunner().step(tree, dt);
+#else
+  return {};
+#endif
+}
+
+void breedingPointer([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const Pointer& p) {
+#if DEVIBE_MODULE_BREEDING
+  breedingRunner().pointer(tree, p.position, p.down, p.pressed, p.released);
+#endif
+}
+
+bool breedingCommand([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const std::string& line, std::string& out) {
+#if DEVIBE_MODULE_BREEDING
+  return breedingRunner().command(tree, line, out);
+#else
+  out = "breeding モジュールが入っていません";
+  return false;
+#endif
+}
+
+void breedingStop() {
+#if DEVIBE_MODULE_BREEDING
+  breedingRunner().stop();
+#endif
+}
+
+bool breedingActive() {
+#if DEVIBE_MODULE_BREEDING
+  return breedingRunner().active();
+#else
+  return false;
+#endif
+}
+
+glm::vec2 breedingFreeSpot() {
+#if DEVIBE_MODULE_BREEDING
+  return devibe::breeding::BreedingLab::kFreeSpot;
+#else
+  return glm::vec2{0.0f};
 #endif
 }
 

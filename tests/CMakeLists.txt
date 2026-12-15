@@ -159,3 +159,22 @@ if(DEVIBE_MODULE_CHASE)
                    "modules; open scenes/chase.scene.json; expect prop Scene/Arena/Enemy brain 0; set Scene/Arena/Player position 1040 360; play; frames 25; expect prop Scene/Arena caught_count 1; edit; expect prop Scene/Arena caught_count 0; expect prop Scene/Arena/Player position 1040 360; open scenes/chase_ai.scene.json; expect prop Scene/Arena/Enemy brain 1; play; frames 60; edit; expect prop Scene/Arena/Enemy position 1120 360")
   set_tests_properties(sandbox_chase PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
+
+# Breeding (breeding module): genes, pairing, trials, selection, the family tree, saving. The golden
+# numbers are the same as in the Godot version's tests (both engines must give the same creatures).
+if(DEVIBE_MODULE_BREEDING)
+  add_executable(test_breeding test_breeding.cpp)
+  target_link_libraries(test_breeding PRIVATE devibe_core devibe_mod_breeding)
+  devibe_set_warnings(test_breeding)
+  devibe_setup_executable(test_breeding)
+  set_target_properties(test_breeding PROPERTIES FOLDER "Tests")
+  add_test(NAME breeding COMMAND test_breeding)
+  set_tests_properties(breeding PROPERTIES LABELS "unit" TIMEOUT 60)
+
+  # The lab in the real editor, hidden: pick two, breed a child, look at its family, run a
+  # generation (trial -> selection -> breeding -> birth), auto, then back to editing.
+  add_test(NAME sandbox_breeding
+           COMMAND DevibeSandbox --run
+                   "modules; open scenes/breeding.scene.json; expect prop Scene/Lab generation 1; play; frames 5; lab status; lab pick 2; lab pick 7; lab breed; expect prop Scene/Lab nest_count 1; expect prop Scene/Lab creature_count 13; lab focus child; lab family; lab tab tree; frames 3; lab speed 3; lab next; expect prop Scene/Lab phase 1; frames 40; expect prop Scene/Lab generation 2; expect prop Scene/Lab phase 0; expect prop Scene/Lab nest_count 0; lab auto on; frames 60; lab auto off; frames 30; lab tab evo; frames 3; lab skip 3; lab click 1180 28; expect prop Scene/Lab generation 1; edit; expect prop Scene/Lab generation 1; expect prop Scene/Lab creature_count 12")
+  set_tests_properties(sandbox_breeding PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()

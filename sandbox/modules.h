@@ -49,4 +49,16 @@ void chaseStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
 std::vector<std::string> chaseStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 moveAxis, bool& changed);
 void chaseStop();
 
+// The breeding lab in play (breeding module): a BreedingLab2D node runs its screen. breedingStep
+// returns texts like "generation 2 (best 71.3, avg 60.2)"; breedingCommand is the console's "lab ...".
+void breedingStart(devibe::nodes::SceneTree& tree);
+std::vector<std::string> breedingStep(devibe::nodes::SceneTree& tree, float dt);
+void breedingPointer(devibe::nodes::SceneTree& tree, const Pointer& p);
+bool breedingCommand(devibe::nodes::SceneTree& tree, const std::string& line, std::string& out);
+void breedingStop();
+// True while a lab runs: it fills the screen with its own UI, so the editor hides the sample game
+// UI and keeps only "back to edit", at breedingFreeSpot (a free place of the lab's top bar, canvas units).
+bool breedingActive();
+glm::vec2 breedingFreeSpot();
+
 }  // namespace sandbox_modules
