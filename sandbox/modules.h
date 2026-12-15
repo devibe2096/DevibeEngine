@@ -43,4 +43,10 @@ bool audioPlay(devibe::nodes::SceneTree& tree, devibe::nodes::NodeId id);
 bool audioPlaying(devibe::nodes::NodeId id);
 std::string audioError();
 
+// The tag game in play (chase module). moveAxis: x right, y down. chaseStep returns texts like
+// "caught 1 (3.2 s)" and sets `changed` when it moved nodes.
+void chaseStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
+std::vector<std::string> chaseStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 moveAxis, bool& changed);
+void chaseStop();
+
 }  // namespace sandbox_modules

@@ -14,6 +14,9 @@
 
 #include "devibe/audio/audio.h"
 #endif
+#if DEVIBE_MODULE_CHASE
+#include "devibe/chase/chase_nodes.h"
+#endif
 
 namespace sandbox_modules {
 
@@ -30,6 +33,9 @@ void registerAll() {
 #if DEVIBE_MODULE_AUDIO
   devibe::audio::registerModule();
 #endif
+#if DEVIBE_MODULE_CHASE
+  devibe::chase::registerModule();
+#endif
 }
 
 std::vector<std::string> enabledNames() {
@@ -45,6 +51,9 @@ std::vector<std::string> enabledNames() {
 #endif
 #if DEVIBE_MODULE_AUDIO
   out.emplace_back("audio");
+#endif
+#if DEVIBE_MODULE_CHASE
+  out.emplace_back("chase");
 #endif
   return out;
 }
@@ -170,6 +179,38 @@ std::string audioError() {
   if (auto& p = audioPlayer()) return p->lastError();
 #endif
   return {};
+}
+
+#if DEVIBE_MODULE_CHASE
+namespace {
+devibe::chase::ChaseRunner& chaseRunner() {
+  static devibe::chase::ChaseRunner r;
+  return r;
+}
+}  // namespace
+#endif
+
+void chaseStart([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] const std::string& projectDir) {
+#if DEVIBE_MODULE_CHASE
+  chaseRunner().start(tree, projectDir);
+#endif
+}
+
+std::vector<std::string> chaseStep([[maybe_unused]] devibe::nodes::SceneTree& tree, [[maybe_unused]] float dt,
+                                   [[maybe_unused]] glm::vec2 moveAxis, bool& changed) {
+  changed = false;
+#if DEVIBE_MODULE_CHASE
+  changed = chaseRunner().active();
+  return chaseRunner().step(tree, dt, moveAxis);
+#else
+  return {};
+#endif
+}
+
+void chaseStop() {
+#if DEVIBE_MODULE_CHASE
+  chaseRunner().stop();
+#endif
 }
 
 }  // namespace sandbox_modules

@@ -141,3 +141,21 @@ if(DEVIBE_MODULE_AUDIO)
                    "modules; add AudioStreamPlayer Scene Bgm; set Scene/Bgm stream audio/beep.wav; set Scene/Bgm autoplay true; set Scene/Bgm loop true; add AudioStreamPlayer3D Scene Chime; set Scene/Chime stream audio/beep.wav; play; frames 3; expect playing Scene/Bgm; expect playing Scene/Chime false; sound Scene/Chime; expect playing Scene/Chime; edit; expect playing Scene/Bgm false")
   set_tests_properties(sandbox_audio PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
+
+# The tag game (chase module): simulation, observation, policy JSON (the trained one is checked
+# against Python's answers), the nodes in play; then a round in the real editor, hidden.
+if(DEVIBE_MODULE_CHASE)
+  add_executable(test_chase test_chase.cpp)
+  target_link_libraries(test_chase PRIVATE devibe_core devibe_mod_chase)
+  devibe_set_warnings(test_chase)
+  devibe_setup_executable(test_chase)
+  set_target_properties(test_chase PROPERTIES FOLDER "Tests")
+  target_compile_definitions(test_chase PRIVATE DEVIBE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  add_test(NAME chase COMMAND test_chase)
+  set_tests_properties(chase PROPERTIES LABELS "unit" TIMEOUT 60)
+
+  add_test(NAME sandbox_chase
+           COMMAND DevibeSandbox --run
+                   "modules; open scenes/chase.scene.json; expect prop Scene/Arena/Enemy brain 0; set Scene/Arena/Player position 1040 360; play; frames 25; expect prop Scene/Arena caught_count 1; edit; expect prop Scene/Arena caught_count 0; expect prop Scene/Arena/Player position 1040 360; open scenes/chase_ai.scene.json; expect prop Scene/Arena/Enemy brain 1; play; frames 60; edit; expect prop Scene/Arena/Enemy position 1120 360")
+  set_tests_properties(sandbox_chase PROPERTIES LABELS "gpu" TIMEOUT 120)
+endif()

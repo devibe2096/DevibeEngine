@@ -562,12 +562,14 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::resetUi();
     sandbox_modules::animStart(tree_);  // timers and tweens with autostart / autoplay
     sandbox_modules::audioStart(tree_);  // sounds with autoplay
+    sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
     // back to editing: everything returns to where it was placed
     sandbox_modules::animStop();
     sandbox_modules::audioStop();
+    sandbox_modules::chaseStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -634,6 +636,13 @@ void Editor::update(float dt) {
     for (const std::string& e : sandbox_modules::animStep(tree_, dt, animated)) std::printf("[Anim] %s\n", e.c_str());
     if (animated) world_.push(reg_, assets_, tree_);  // tweens on 3D nodes move them in the world
     sandbox_modules::audioUpdate(tree_, camera_.position(), camera_.target - camera_.position());  // the camera hears
+    {
+      // the tag game: move_* moves the player (2D: y goes down, the actions' "up" is +y)
+      const glm::vec2 axis = typing ? glm::vec2{0.0f} : gameInput_->state().vector("move_left", "move_right", "move_down", "move_up");
+      bool chased = false;
+      for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
+        std::printf("[Chase] %s\n", e.c_str());
+    }
     updatePlay(dt);
   } else {
     updateEdit(dt);
