@@ -17,4 +17,10 @@ std::filesystem::path documentsFolder();
 
 bool sendOutputToLogFileIfNoConsole(const std::filesystem::path& logFile);
 
+// The running program's own file (empty if it cannot be found).
+std::filesystem::path currentExecutable();
+int currentProcessId();
+// Starts a command line in its own new console window (Windows), not waiting for it.
+bool startProgramInNewWindow(const std::wstring& commandLine, const std::filesystem::path& workingDir);
+
 }  // namespace devibe::app

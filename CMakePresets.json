@@ -14,6 +14,12 @@
       }
     },
     {
+      "name": "dev",
+      "displayName": "Background build (AI, tests) - never touches build/default that R's editor runs from",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/build/dev"
+    },
+    {
       "name": "asan",
       "displayName": "Memory bug detection (AddressSanitizer)",
       "inherits": "default",
@@ -55,6 +61,16 @@
       "configuration": "Release"
     },
     {
+      "name": "dev-debug",
+      "configurePreset": "dev",
+      "configuration": "Debug"
+    },
+    {
+      "name": "dev-release",
+      "configurePreset": "dev",
+      "configuration": "Release"
+    },
+    {
       "name": "asan",
       "configurePreset": "asan",
       "configuration": "Debug"
@@ -79,6 +95,14 @@
     {
       "name": "debug",
       "configurePreset": "default",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev",
+      "configurePreset": "dev",
       "configuration": "Debug",
       "output": {
         "outputOnFailure": true

@@ -85,3 +85,15 @@ set_tests_properties(sandbox_camera PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_panels
          COMMAND DevibeSandbox --hidden --panels-demo --frames 12 --selftest)
 set_tests_properties(sandbox_panels PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# The console without a window (what the AI uses in the background): place, undo / redo, play,
+# save and open again, a picture. Any failed command makes the exit code 1.
+add_test(NAME sandbox_console
+         COMMAND DevibeSandbox --new --run
+                 "status; kinds; place cube 3 0 3; expect count 45; undo; expect count 44; redo; list; select 0; play; frames 10; edit; save ${CMAKE_CURRENT_BINARY_DIR}/console_test.scene.json; new; open ${CMAKE_CURRENT_BINARY_DIR}/console_test.scene.json; expect count 45; screenshot ${CMAKE_CURRENT_BINARY_DIR}/console_shot.png")
+set_tests_properties(sandbox_console PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# A command it does not know must make the exit code 1 (so a script notices).
+add_test(NAME sandbox_console_fails
+         COMMAND DevibeSandbox --new --run "status; no-such-command")
+set_tests_properties(sandbox_console_fails PROPERTIES LABELS "gpu" TIMEOUT 120 WILL_FAIL TRUE)

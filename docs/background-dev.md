@@ -1,0 +1,72 @@
+# 裏で開発する（R がエディターを使っている間も AI がビルド・テストする）
+
+## しくみ
+
+| だれ | 使うフォルダー | 入口 |
+|---|---|---|
+| R（エディターを使う） | `build\default`（Release） | `run.bat` / 「Devibe Engine」ショートカット |
+| AI・テスト（裏で開発） | `build\dev`（Debug・Release）と `build\asan` | `scripts\dev.ps1 dev / test / screenshot / console` |
+
+- 起動中のエディターは `build\default\bin\Release\DevibeSandbox.exe` をつかんだままになる。
+  AI は `build\dev` にしか書かないので、R がエディターを開いていてもビルドが止まらない。
+- AI の確認はすべてウィンドウなし（`--hidden` / `--console`）。R の画面に窓が出たり、フォーカスを取ったりしない。
+- ウィンドウなしの実行は、R の物に触らない:
+  - ログは `logs\background.log`（R のエディターのログ `logs\devibe.log` には書かない）
+  - 窓の並び `imgui.ini` も「最近のプロジェクト」も書き換えない
+- AI は `run.bat` と `dev.ps1 build`（R 用）を使わない。R のエディターも閉じない。
+
+## コンソール
+
+### エディターの中（R が使う）
+
+下の「コンソール」タブ（コンテンツ・FileSystem の隣）。コマンドを打って Enter。↑↓ で前のコマンド。
+「ログを見る」で `logs\devibe.log` の最後のほうが出る（1 秒ごとに更新）。
+
+### ウィンドウなし（AI が使う）
+
+```powershell
+powershell -File scripts\dev.ps1 console -Commands "status; list; screenshot build\console.png"
+```
+
+または直接（何行でも、パイプで送れる）:
+
+```bash
+build/dev/bin/Release/DevibeSandbox.exe --run "status; place cube 2 0 1; expect count 12"
+printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --console
+```
+
+どれか 1 つでもコマンドが失敗すると終了コード 1。`--project フォルダー` で別のプロジェクトを開ける（ないときは `projects/starter`）。
+ファイルはプロジェクトのフォルダーから見た場所でもよい（`save scenes/test.scene.json`）。
+
+### コマンド
+
+| コマンド | すること |
+|---|---|
+| `help` | 一覧 |
+| `status` | 版・プロジェクト・シーン・モード・物の数 |
+| `list` / `kinds` | 置いた物の一覧（番号つき）/ 置ける物の種類 |
+| `place 種類 X Y Z` | 物を置く（Ctrl+Z で戻せる） |
+| `select 番号` / `delete [番号]` / `move 番号 X Y Z` | 選ぶ・消す・動かす |
+| `undo` / `redo` | 戻す・やり直す |
+| `new` / `open ファイル` / `save [ファイル]` | シーン |
+| `play` / `edit` | プレイモード・編集モード |
+| `frames N` | ゲームを N フレーム進める |
+| `screenshot ファイル.png` | 画面を保存 |
+| `export [フォルダー]` | 他のエンジン向けに書き出す |
+| `expect count N` | 物の数が N でなければ失敗（テスト用） |
+| `log [N]` | `logs\devibe.log` の最後の N 行 |
+| `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |
+| `quit` | 終わる（ウィンドウなしのときだけ。エディターはコマンドでは閉じない） |
+
+## 起動中のエディターに AI の変更を取り込む
+
+エディターは 3 秒ごとに、自分の exe よりコードが新しいかを見ている。新しければ、ゲーム画面の右上に
+「新しいコードがあります ［最新にして開き直す］」が出る（コンソールタブにも同じボタン）。
+
+押すと:
+
+1. 保存していない変更があれば、先に保存するよう言って止まる（何も閉じない）
+2. 黒い窓が開き、エディターを閉じてから `build\default` をビルドする（進み具合が見える）
+3. 同じプロジェクトでエディターが開き直す。ビルドに失敗したら前の版で開き、エラーは F2 →「ビルドエラー」
+
+R が自分で `run.bat` を押しても同じ（エディターを閉じてから押す）。

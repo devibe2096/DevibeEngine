@@ -1,0 +1,473 @@
+#include "console.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+#include <imgui.h>
+
+#include "devibe/platform/window.h"
+#include "devibe/scene/components.h"
+#include "devibe/scene/prefabs.h"
+#include "devibe/scene/scene_world.h"
+#include "devibe/version.h"
+#include "editor.h"
+#include "os_open.h"
+
+namespace devibe::app {
+namespace {
+
+namespace fs = std::filesystem;
+
+const char* T(bool ja, const char* jp, const char* en) { return ja ? jp : en; }
+
+std::string toUtf8(const fs::path& p) {
+  const std::u8string s = p.u8string();
+  return std::string(s.begin(), s.end());
+}
+fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+// Splits one command into words; "quoted words" may contain spaces.
+std::vector<std::string> splitWords(const std::string& line) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quoted = false, any = false;
+  for (char c : line) {
+    if (c == '"') {
+      quoted = !quoted;
+      any = true;
+    } else if (!quoted && (c == ' ' || c == '\t')) {
+      if (any) out.push_back(cur);
+      cur.clear();
+      any = false;
+    } else {
+      cur += c;
+      any = true;
+    }
+  }
+  if (any) out.push_back(cur);
+  return out;
+}
+
+// Splits "a; b; c" into commands (a ';' inside quotes stays).
+std::vector<std::string> splitCommands(const std::string& line) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quoted = false;
+  for (char c : line) {
+    if (c == '"') quoted = !quoted;
+    if ((c == ';' || c == '\n') && !quoted) {
+      out.push_back(cur);
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  out.push_back(cur);
+  return out;
+}
+
+bool toFloat(const std::string& s, float& out) {
+  char* end = nullptr;
+  out = std::strtof(s.c_str(), &end);
+  return end && end != s.c_str() && *end == '\0';
+}
+bool toInt(const std::string& s, int& out) {
+  char* end = nullptr;
+  const long v = std::strtol(s.c_str(), &end, 10);
+  out = static_cast<int>(v);
+  return end && end != s.c_str() && *end == '\0';
+}
+
+std::string fmt(const char* f, double a, double b, double c) {
+  char buf[96];
+  std::snprintf(buf, sizeof buf, f, a, b, c);
+  return buf;
+}
+
+constexpr const char* kHelp =
+    "コマンド（; で区切ると続けて実行）:\n"
+    "  help                       この説明\n"
+    "  status                     版・プロジェクト・シーン・モード・物の数\n"
+    "  list                       置いた物の一覧（番号 種類 位置）\n"
+    "  kinds                      置ける物の種類\n"
+    "  place 種類 X Y Z           物を置く（例: place cube 2 0 -1）。Ctrl+Z で戻せる\n"
+    "  select 番号 / delete [番号] / move 番号 X Y Z\n"
+    "  undo / redo\n"
+    "  new / open ファイル / save [ファイル]   （ファイルはプロジェクトのフォルダーから見た場所でもよい）\n"
+    "  play / edit                プレイモード / 編集モード\n"
+    "  frames N                   ゲームを N フレーム進める（コマンドから使うとき）\n"
+    "  screenshot ファイル        いまの画面を PNG で保存\n"
+    "  export [フォルダー]        他のエンジン向けに書き出す（glTF・CSV・JSON）\n"
+    "  expect count N             物の数が N でなければ失敗にする（テスト用）\n"
+    "  log [N]                    logs/devibe.log の最後の N 行\n"
+    "  restart                    最新のコードでビルドして開き直す（エディターのみ・保存してから）\n"
+    "  clear                      この画面を消す\n"
+    "  quit                       終わる（--console のときだけ）";
+
+}  // namespace
+
+Console::Console(Editor& editor, fs::path engineRoot) : ed_(editor), root_(std::move(engineRoot)) {}
+
+void Console::print(const std::string& text, int kind) {
+  std::istringstream ss(text);
+  std::string line;
+  while (std::getline(ss, line)) {
+    lines_.push_back({line, kind});
+    std::printf("%s%s\n", kind == 1 ? "> " : kind == 2 ? "[エラー] " : "", line.c_str());
+  }
+  std::fflush(stdout);
+  if (lines_.size() > 2000) lines_.erase(lines_.begin(), lines_.begin() + 500);
+  scrollToEnd_ = true;
+}
+
+fs::path Console::resolve(const std::string& file) const {
+  fs::path p = fromUtf8(file);
+  if (p.is_absolute()) return p;
+  return ed_.project().dir / p;
+}
+
+bool Console::run(const std::string& line) {
+  bool ok = true;
+  for (const std::string& cmd : splitCommands(line)) {
+    const auto args = splitWords(cmd);
+    if (args.empty()) continue;
+    print(cmd.substr(cmd.find_first_not_of(" \t")), 1);
+    if (!runOne(args)) {
+      ++errors_;
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+bool Console::runOne(const std::vector<std::string>& a) {
+  const std::string& c = a[0];
+  auto fail = [&](const std::string& why) {
+    print(why, 2);
+    return false;
+  };
+  auto objectAt = [&](const std::string& s, ecs::Entity& out) {
+    int i = 0;
+    const auto list = scene::objectEntities(ed_.reg_);
+    if (!toInt(s, i) || i < 0 || i >= static_cast<int>(list.size())) return false;
+    out = list[static_cast<std::size_t>(i)];
+    return true;
+  };
+  auto vec3At = [&](std::size_t first, glm::vec3& v) {
+    return a.size() >= first + 3 && toFloat(a[first], v.x) && toFloat(a[first + 1], v.y) && toFloat(a[first + 2], v.z);
+  };
+
+  if (c == "help" || c == "?") {
+    print(kHelp);
+    return true;
+  }
+  if (c == "status") {
+    const auto objs = ed_.objects();
+    const fs::path& file = ed_.currentFile();
+    print(std::string("Devibe Engine ") + DEVIBE_VERSION + "  プロジェクト: " + ed_.project().name + " (" +
+          toUtf8(ed_.project().dir) + ")");
+    print("シーン: " + (file.empty() ? std::string("（まだ保存していない）") : toUtf8(file)) +
+          (ed_.isDirty() ? "  ＊未保存の変更あり" : ""));
+    print(std::string("モード: ") + (ed_.mode() == Mode::Play ? "プレイ" : "編集") + "  物: " +
+          std::to_string(objs.size()) + " 個  選択: " +
+          (ed_.reg_.valid(ed_.selected_) ? "あり" : "なし") + (headless ? "  (ウィンドウなし)" : ""));
+    if (codeNewer_) print("コードがこのプログラムより新しくなっています（restart で取り込めます）");
+    return true;
+  }
+  if (c == "list") {
+    const auto list = scene::objectEntities(ed_.reg_);
+    for (std::size_t i = 0; i < list.size(); ++i) {
+      const auto& o = ed_.reg_.get<scene::SceneObject>(list[i]);
+      const auto& t = ed_.reg_.get<scene::Transform>(list[i]);
+      print(std::to_string(i) + "  " + scene::prefabInfo(o.kind).id +
+            fmt("  (%.2f, %.2f, %.2f)", t.position.x, t.position.y, t.position.z) +
+            (list[i] == ed_.selected_ ? "  ← 選択中" : ""));
+    }
+    print(std::to_string(list.size()) + " 個");
+    return true;
+  }
+  if (c == "kinds") {
+    std::string s;
+    for (const scene::PrefabInfo& p : scene::allPrefabs())
+      if (p.kind != scene::PrefabKind::Player) s += std::string(p.id) + "（" + p.labelJa + "）  ";
+    print(s);
+    return true;
+  }
+  if (c == "place") {
+    glm::vec3 pos{0.0f};
+    if (a.size() < 2) return fail("使い方: place 種類 X Y Z（種類は kinds で見られます）");
+    const auto kind = scene::prefabFromId(a[1]);
+    if (!kind || *kind == scene::PrefabKind::Player) return fail("その種類はありません: " + a[1] + "（kinds で一覧）");
+    if (a.size() > 2 && !vec3At(2, pos)) return fail("位置は数字 3 つで: place " + a[1] + " X Y Z");
+    if (ed_.mode() == Mode::Play) ed_.setMode(Mode::Edit);
+    ed_.selected_ = ed_.spawnForTest(scene::makeDefaultObject(*kind, pos));
+    ed_.commitEdit();
+    print("置きました: " + a[1] + " 番号 " + std::to_string(scene::objectEntities(ed_.reg_).size() - 1));
+    return true;
+  }
+  if (c == "select") {
+    ecs::Entity e = ecs::kNullEntity;
+    if (a.size() < 2 || !objectAt(a[1], e)) return fail("使い方: select 番号（list で番号が見られます）");
+    ed_.selected_ = e;
+    return true;
+  }
+  if (c == "delete") {
+    if (a.size() >= 2) {
+      ecs::Entity e = ecs::kNullEntity;
+      if (!objectAt(a[1], e)) return fail("その番号の物はありません");
+      ed_.selected_ = e;
+    }
+    if (!ed_.reg_.valid(ed_.selected_)) return fail("消す物が選ばれていません");
+    if (ed_.reg_.get<scene::SceneObject>(ed_.selected_).kind == scene::PrefabKind::Player)
+      return fail("プレイヤーは消せません（1人必要です）");
+    ed_.deleteSelected();
+    print("消しました");
+    return true;
+  }
+  if (c == "move") {
+    ecs::Entity e = ecs::kNullEntity;
+    glm::vec3 pos;
+    if (a.size() < 5 || !objectAt(a[1], e) || !vec3At(2, pos)) return fail("使い方: move 番号 X Y Z");
+    ed_.reg_.get<scene::Transform>(e).position = pos;
+    ed_.commitEdit();
+    return true;
+  }
+  if (c == "undo" || c == "redo") {
+    const bool undo = c == "undo";
+    if (undo ? !ed_.history_.canUndo() : !ed_.history_.canRedo()) return fail(undo ? "戻せる操作がありません" : "やり直せる操作がありません");
+    ed_.applyUndoState(undo ? ed_.history_.undo() : ed_.history_.redo());
+    return true;
+  }
+  if (c == "new") {
+    ed_.newScene();
+    return true;
+  }
+  if (c == "open") {
+    if (a.size() < 2) return fail("使い方: open ファイル");
+    if (!ed_.openScene(resolve(a[1]))) return fail("開けませんでした: " + a[1]);
+    print("開きました: " + toUtf8(resolve(a[1])));
+    return true;
+  }
+  if (c == "save") {
+    fs::path file = a.size() >= 2 ? resolve(a[1]) : ed_.currentFile();
+    if (file.empty()) return fail("まだ名前がありません: save ファイル名 で保存してください");
+    if (!ed_.saveScene(file)) return fail("保存できませんでした: " + toUtf8(file));
+    print("保存しました: " + toUtf8(file));
+    return true;
+  }
+  if (c == "play" || c == "edit") {
+    ed_.setMode(c == "play" ? Mode::Play : Mode::Edit);
+    return true;
+  }
+  if (c == "frames" || c == "wait") {
+    int n = 0;
+    if (a.size() < 2 || !toInt(a[1], n) || n < 0) return fail("使い方: frames N");
+    framesToRun += n;
+    return true;
+  }
+  if (c == "screenshot") {
+    if (a.size() < 2) return fail("使い方: screenshot ファイル.png");
+    pendingScreenshot = toUtf8(fromUtf8(a[1]).is_absolute() ? fromUtf8(a[1]) : fs::absolute(fromUtf8(a[1])));
+    screenshotFrames = 3;  // let the panels settle first
+    return true;
+  }
+  if (c == "export") {
+    const fs::path dir = a.size() >= 2 ? resolve(a[1]) : ed_.exportDir();
+    const int n = ed_.exportForOtherEngines(dir);
+    if (n < 0) return fail("書き出せませんでした");
+    print("書き出しました: " + std::to_string(n) + " ファイル → " + toUtf8(dir));
+    return true;
+  }
+  if (c == "expect") {
+    int n = 0;
+    if (a.size() < 3 || a[1] != "count" || !toInt(a[2], n)) return fail("使い方: expect count N");
+    const int have = static_cast<int>(ed_.objects().size());
+    if (have != n) return fail("物の数が違います: " + std::to_string(have) + " 個（期待 " + std::to_string(n) + " 個）");
+    print("OK: 物は " + std::to_string(have) + " 個");
+    return true;
+  }
+  if (c == "log") {
+    int n = 20;
+    if (a.size() >= 2 && (!toInt(a[1], n) || n <= 0)) return fail("使い方: log [行数]");
+    std::ifstream f(root_ / "logs" / "devibe.log");
+    std::vector<std::string> all;
+    for (std::string l; std::getline(f, l);) all.push_back(l);
+    if (all.empty()) print("（ログはまだ空です）");
+    for (std::size_t i = all.size() > static_cast<std::size_t>(n) ? all.size() - n : 0; i < all.size(); ++i)
+      lines_.push_back({all[i], 0});  // only on screen: printing it would add it to the same log again
+    if (!headless) return true;
+    for (std::size_t i = all.size() > static_cast<std::size_t>(n) ? all.size() - n : 0; i < all.size(); ++i)
+      std::printf("%s\n", all[i].c_str());
+    return true;
+  }
+  if (c == "clear") {
+    lines_.clear();
+    return true;
+  }
+  if (c == "restart") {
+    if (headless) return fail("restart はエディターの中でだけ使えます");
+    return restartWithLatest();
+  }
+  if (c == "quit" || c == "exit") {
+    if (!headless) return fail("エディターはコマンドでは閉じません（ウィンドウの × で閉じてください）");
+    quit = true;
+    return true;
+  }
+  return fail("知らないコマンドです: " + c + "（help で一覧）");
+}
+
+void Console::screenshotSaved(bool ok) {
+  if (ok) print("画面を保存しました: " + pendingScreenshot);
+  else {
+    ++errors_;
+    print("画面を保存できませんでした: " + pendingScreenshot, 2);
+  }
+  pendingScreenshot.clear();
+}
+
+// ---------------------------------------------------------------- newer code and restart
+
+bool Console::scanForNewerCode() const {
+  std::error_code ec;
+  const auto built = fs::last_write_time(exe_, ec);
+  if (ec) return false;
+  auto newer = [&](const fs::path& p) {
+    std::error_code e;
+    const auto t = fs::last_write_time(p, e);
+    return !e && t > built;
+  };
+  for (const char* f : {"CMakeLists.txt", "CMakePresets.json"})
+    if (newer(root_ / f)) return true;
+  for (const char* d : {"engine", "sandbox", "cmake", "tools"}) {
+    for (fs::recursive_directory_iterator it(root_ / d, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->is_regular_file(ec) && newer(it->path())) return true;
+    }
+  }
+  return false;
+}
+
+void Console::tick(float dt) {
+  if (exe_.empty()) return;
+  watchAge_ += dt;
+  if (watchAge_ < 3.0f) return;
+  watchAge_ = 0.0f;
+  codeNewer_ = scanForNewerCode();
+}
+
+bool Console::restartWithLatest() {
+  if (ed_.isDirty()) {
+    print("保存していない変更があります。先に保存（Ctrl+S）してから restart してください", 2);
+    return false;
+  }
+#if defined(_WIN32)
+  const fs::path script = root_ / "scripts" / "dev.ps1";
+  const std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script.wstring() +
+                           L"\" relaunch -WaitPid " + std::to_wstring(currentProcessId()) + L" -Project \"" +
+                           ed_.project().dir.wstring() + L"\"";
+  if (!startProgramInNewWindow(cmd, root_)) {
+    print("開き直す準備ができませんでした（PowerShell を起動できません）", 2);
+    return false;
+  }
+  print("最新のコードでビルドしてから開き直します（黒い窓に進み具合が出ます）");
+  ed_.window_.requestClose();
+  return true;
+#else
+  print("restart は今は Windows だけです。run.command で開き直してください", 2);
+  return false;
+#endif
+}
+
+// ---------------------------------------------------------------- the tab
+
+int Console::historyCallback(void* raw) {
+  auto* data = static_cast<ImGuiInputTextCallbackData*>(raw);
+  if (data->EventFlag != ImGuiInputTextFlags_CallbackHistory || history_.empty()) return 0;
+  const int n = static_cast<int>(history_.size());
+  if (data->EventKey == ImGuiKey_UpArrow) historyPos_ = historyPos_ < 0 ? n - 1 : std::max(0, historyPos_ - 1);
+  else if (data->EventKey == ImGuiKey_DownArrow) historyPos_ = historyPos_ < 0 || historyPos_ + 1 >= n ? -1 : historyPos_ + 1;
+  data->DeleteChars(0, data->BufTextLen);
+  if (historyPos_ >= 0) data->InsertChars(0, history_[static_cast<std::size_t>(historyPos_)].c_str());
+  return 0;
+}
+
+void Console::readLogTail() {
+  std::error_code ec;
+  const fs::path file = root_ / "logs" / "devibe.log";
+  const auto size = fs::file_size(file, ec);
+  if (ec || size == logSize_) return;
+  logSize_ = size;
+  std::ifstream f(file);
+  logLines_.clear();
+  for (std::string l; std::getline(f, l);) logLines_.push_back(l);
+  if (logLines_.size() > 500) logLines_.erase(logLines_.begin(), logLines_.end() - 500);
+}
+
+void Console::draw(bool ja, bool* open) {
+  if (!ImGui::Begin(ja ? "コンソール###console" : "Console###console", open)) {
+    ImGui::End();
+    return;
+  }
+  if (codeNewer_) {
+    ImGui::TextColored(ImVec4{1.0f, 0.8f, 0.3f, 1.0f}, "%s",
+                       T(ja, "コードが新しくなっています（AI が変えました）", "The code is newer than this program"));
+    ImGui::SameLine();
+    if (ImGui::SmallButton(T(ja, "最新にして開き直す", "Restart with latest"))) restartWithLatest();
+  }
+  if (ImGui::SmallButton(showLog_ ? T(ja, "コマンドを見る", "Commands") : T(ja, "ログを見る", "Log"))) {
+    showLog_ = !showLog_;
+    logSize_ = 0;
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton(T(ja, "消す", "Clear"))) lines_.clear();
+  ImGui::SameLine();
+  ImGui::TextDisabled("%s", T(ja, "help でコマンド一覧", "type help"));
+
+  const float inputH = ImGui::GetFrameHeightWithSpacing();
+  ImGui::BeginChild("##lines", ImVec2{0, -inputH}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+  if (showLog_) {
+    logAge_ += ImGui::GetIO().DeltaTime;
+    if (logAge_ > 1.0f) {
+      logAge_ = 0.0f;
+      const auto before = logSize_;
+      readLogTail();
+      if (logSize_ != before) scrollToEnd_ = true;
+    }
+    for (const std::string& l : logLines_) ImGui::TextUnformatted(l.c_str());
+  } else {
+    for (const Line& l : lines_) {
+      if (l.kind == 1) ImGui::TextColored(ImVec4{0.55f, 0.8f, 1.0f, 1.0f}, "> %s", l.text.c_str());
+      else if (l.kind == 2) ImGui::TextColored(ImVec4{1.0f, 0.45f, 0.4f, 1.0f}, "%s", l.text.c_str());
+      else ImGui::TextUnformatted(l.text.c_str());
+    }
+  }
+  if (scrollToEnd_) {
+    ImGui::SetScrollHereY(1.0f);
+    scrollToEnd_ = false;
+  }
+  ImGui::EndChild();
+
+  ImGui::SetNextItemWidth(-1.0f);
+  if (refocus_) {
+    ImGui::SetKeyboardFocusHere();
+    refocus_ = false;
+  }
+  const auto flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory;
+  auto cb = [](ImGuiInputTextCallbackData* d) { return static_cast<Console*>(d->UserData)->historyCallback(d); };
+  if (ImGui::InputTextWithHint("##cmd", T(ja, "コマンド（例: place cube 2 0 1）", "command"), input_, sizeof input_, flags, cb, this)) {
+    const std::string line = input_;
+    input_[0] = '\0';
+    if (line.find_first_not_of(" \t") != std::string::npos) {
+      history_.push_back(line);
+      historyPos_ = -1;
+      showLog_ = false;
+      run(line);
+    }
+    refocus_ = true;  // keep typing
+  }
+  ImGui::End();
+}
+
+}  // namespace devibe::app

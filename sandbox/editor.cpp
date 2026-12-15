@@ -95,6 +95,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   reloadHud();
   fast_ = std::make_unique<FastScenePanel>(*this, renderer_);
   files_ = std::make_unique<FileSystemPanel>(*this, *fast_);
+  console_ = std::make_unique<Console>(*this, root_);
   fast_->load();
   files_->load();
 }
@@ -513,6 +514,7 @@ std::optional<glm::vec3> Editor::groundPointUnderPixel(glm::vec2 pixel) const {
 
 void Editor::update(float dt) {
   time_ += dt;
+  console_->tick(dt);
   if (statusTime_ > 0.0f) statusTime_ -= dt;
   platform::Input& in = window_.input();
   const ImGuiIO& io = ImGui::GetIO();
@@ -951,10 +953,13 @@ void Editor::drawUi() {
       if (showContent_) drawContentBrowser(ja);
       focus(FileSystemPanel::kWindowId);
       if (showFiles_) files_->draw(ja, &showFiles_);
+      focus(Console::kWindowId);
+      if (showConsole_) console_->draw(ja, &showConsole_);
     }
   }
   ImGui::PopStyleColor();
   drawStatusBar(ja);
+  if (mode_ == Mode::Edit) drawNewCodeNotice(ja);
   drawFilePopups(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
@@ -996,7 +1001,7 @@ void Editor::buildDefaultDocking() {
   const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / vp->WorkSize.x, 0.15f, 0.5f), nullptr, &view);
   const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / vp->WorkSize.y, 0.15f, 0.5f), nullptr, &view);
   for (const char* w : {"###tools", "###outliner", FastScenePanel::kWindowId, "###details"}) ImGui::DockBuilderDockWindow(w, right);
-  for (const char* w : {"###content", FileSystemPanel::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  for (const char* w : {"###content", FileSystemPanel::kWindowId, Console::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
   ImGui::DockBuilderFinish(root);
   if (!focusPanel_) focusPanel_ = "###tools";  // the front tab on the right at start
   focusDelay_ = 3;
@@ -1494,6 +1499,27 @@ void Editor::drawStatusBar(bool ja) {
     ImGui::SameLine(0.0f, 30.0f);
   }
   if (hint[0] != '\0') ImGui::TextDisabled("%s", hint);
+  ImGui::End();
+}
+
+// A small note at the top right of the game view when the code is newer than this program
+// (the AI changed it in the background). One click builds the latest and opens the editor again.
+void Editor::drawNewCodeNotice(bool ja) {
+  if (!console_->codeIsNewer()) return;
+  const ImVec4 view = gameViewRect();
+  ImGui::SetNextWindowPos(ImVec2{view.x + view.z - 12.0f, view.y + 12.0f}, ImGuiCond_Always, ImVec2{1.0f, 0.0f});
+  ImGui::SetNextWindowBgAlpha(0.85f);
+  ImGui::Begin("##newcode", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                   ImGuiWindowFlags_NoDocking);
+  ImGui::TextColored(ImVec4{1.0f, 0.8f, 0.3f, 1.0f}, "%s", T(ja, "新しいコードがあります", "Newer code available"));
+  ImGui::SameLine();
+  if (ImGui::SmallButton(T(ja, "最新にして開き直す", "Restart with latest"))) {
+    showConsole_ = true;
+    focusPanel(Console::kWindowId);
+    console_->run("restart");
+  }
   ImGui::End();
 }
 

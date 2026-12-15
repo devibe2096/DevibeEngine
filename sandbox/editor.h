@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include "code_viewer.h"
+#include "console.h"
 #include "fast_scene_panel.h"
 #include "filesystem_panel.h"
 #include "input_panel.h"
@@ -39,6 +40,8 @@ enum class Mode { Edit, Play };
 enum class Tool { Select, Place };
 
 class Editor {
+  friend class Console;  // commands typed in the console work on the scene like the panels do
+
  public:
   Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLayer& imgui,
          std::filesystem::path engineRoot, project::Project project);
@@ -56,6 +59,7 @@ class Editor {
   void saveAsThenAddToFastScene();  // "Add Current Scene" on a scene that was never saved
   void requestThumbnail() { thumbnailWanted_ = true; }  // picture of the 3D view for Fast Scene, next frame
   FastScenePanel& fastScenes() { return *fast_; }
+  Console& console() { return *console_; }
   FileSystemPanel& fileSystem() { return *files_; }
   // Brings a panel's tab to the front next frame (FastScenePanel::kWindowId / FileSystemPanel::kWindowId).
   void focusPanel(const char* windowId) { focusPanel_ = windowId; }
@@ -184,6 +188,9 @@ class Editor {
   // Fast Scene and FileSystem panels, docked as tabs with the outliner and the content browser
   std::unique_ptr<FastScenePanel> fast_;
   std::unique_ptr<FileSystemPanel> files_;
+  std::unique_ptr<Console> console_;
+  bool showConsole_ = true;
+  void drawNewCodeNotice(bool ja);
   bool showFast_ = true, showFiles_ = true;
   bool dockBuilt_ = false;
   static constexpr const char* kDockSpaceName = "DevibeEditorDock";

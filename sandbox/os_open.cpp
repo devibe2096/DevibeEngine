@@ -101,6 +101,47 @@ bool sendOutputToLogFileIfNoConsole(const std::filesystem::path& logFile) {
 #endif
 }
 
+std::filesystem::path currentExecutable() {
+#if defined(_WIN32)
+  std::wstring buf(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+  if (n == 0 || n >= buf.size()) return {};
+  buf.resize(n);
+  return std::filesystem::path(buf);
+#else
+  std::error_code ec;
+  auto p = std::filesystem::read_symlink("/proc/self/exe", ec);  // Linux; empty elsewhere
+  return ec ? std::filesystem::path{} : p;
+#endif
+}
+
+int currentProcessId() {
+#if defined(_WIN32)
+  return static_cast<int>(GetCurrentProcessId());
+#else
+  return 0;
+#endif
+}
+
+bool startProgramInNewWindow(const std::wstring& commandLine, const std::filesystem::path& workingDir) {
+#if defined(_WIN32)
+  std::wstring cmd = commandLine;  // CreateProcessW may write into it
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  const std::wstring dir = workingDir.wstring();
+  if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, dir.c_str(), &si, &pi))
+    return false;
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+#else
+  (void)commandLine;
+  (void)workingDir;
+  return false;
+#endif
+}
+
 bool openWithSystem(const std::filesystem::path& path) {
 #if defined(_WIN32)
   const auto result = reinterpret_cast<INT_PTR>(

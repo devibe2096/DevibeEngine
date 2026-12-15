@@ -32,6 +32,9 @@
 //                       add scenes, pictures, duplicate, groups, reorder, check marks, edit / run,
 //                       back / forward, filter, folder colors (self test)
 //   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem (screenshots)
+//   --console           no visible window: read console commands (help, status, list, place, save,
+//                       screenshot ...) line by line from the keyboard or a pipe (docs/background-dev.md)
+//   --run "a; b; c"     same, but run these commands and stop. Exit code 1 if one failed
 //   --selftest          check the demo result, exit code 1 on failure
 //   --screenshot FILE   save the last frame as PNG
 
@@ -43,6 +46,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <vector>
 #include <string>
@@ -94,6 +98,8 @@ struct Options {
   bool lightsDemo = false;
   bool axesBackTest = false;
   bool panelsDemo = false;
+  bool console = false;
+  std::string run;  // --run: console commands
   std::string panel;
   bool lookAt = false;
   float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
@@ -135,6 +141,11 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--axes-back-test")) o.axesBackTest = true;
     else if (!std::strcmp(a, "--panels-demo")) o.panelsDemo = true;
     else if (!std::strcmp(a, "--panel")) o.panel = next();
+    else if (!std::strcmp(a, "--console")) o.console = o.hidden = true;
+    else if (!std::strcmp(a, "--run")) {
+      o.run = next();
+      o.console = o.hidden = true;
+    }
     else if (!std::strcmp(a, "--look-at")) {  // --look-at X Z DISTANCE
       o.lookAt = true;
       o.lookAtX = static_cast<float>(std::atof(next().c_str()));
@@ -560,7 +571,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (!opt.panel.empty()) {
-    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem"})
+    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console"})
       if (opt.panel == id + 3) editor.focusPanel(id);
   }
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
@@ -577,6 +588,16 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   CarryDemo carryDemo;
   CameraDemo cameraDemo;
   PanelsDemo panelsDemo;
+  app::Console& console = editor.console();
+  console.headless = opt.console;
+  // R's own editor (a visible window): notice when the AI changed the code since this program was built
+  if (!opt.hidden && opt.frames < 0) console.watchForNewCode(app::currentExecutable());
+  std::vector<std::string> runQueue;
+  if (!opt.run.empty()) runQueue.push_back(opt.run);
+  if (opt.console && opt.run.empty()) {
+    std::printf("Devibe Engine %s コンソール（ウィンドウなし）。help でコマンド一覧、quit で終わり\n", DEVIBE_VERSION);
+    std::fflush(stdout);
+  }
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -593,9 +614,26 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
     if (opt.carryDemo) carryDemo.step(frame, editor, in);
     if (opt.cameraDemo) cameraDemo.step(frame, editor, in);
     if (opt.panelsDemo) panelsDemo.step(frame, editor);
+    if (opt.console) {
+      // the next commands, once the frames and the picture the earlier ones asked for are done
+      while (console.framesToRun == 0 && console.pendingScreenshot.empty() && !console.quit) {
+        std::string line;
+        if (!opt.run.empty()) {
+          if (runQueue.empty()) break;
+          line = runQueue.front();
+          runQueue.erase(runQueue.begin());
+        } else if (!std::getline(std::cin, line)) {
+          break;  // end of input
+        }
+        console.run(line);
+      }
+      const bool idle = console.framesToRun == 0 && console.pendingScreenshot.empty();
+      if (console.quit || (idle && (opt.run.empty() ? !std::cin.good() : runQueue.empty()))) break;
+      if (console.framesToRun > 0) --console.framesToRun;
+    }
 
     const double now = window->timeSeconds();
-    float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
+    float dt = opt.frames > 0 || opt.console ? kFixedDt : static_cast<float>(now - lastTime);
     dt = glm::clamp(dt, 0.0f, 0.1f);
     lastTime = now;
 
@@ -614,12 +652,17 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
         std::fprintf(stderr, "Could not save screenshot: %s\n", opt.screenshot.c_str());
       }
     }
+    if (!console.pendingScreenshot.empty() && --console.screenshotFrames <= 0) {
+      const int w = window->framebufferWidth(), h = window->framebufferHeight();
+      console.screenshotSaved(writePng(console.pendingScreenshot, w, h, renderer->readPixels(w, h)));
+    }
     window->swapBuffers();
     ++frame;
     if (opt.frames > 0 && frame >= opt.frames) break;
     if (editor.wantsProjectSwitch()) return kSwitchProject;
   }
 
+  if (opt.console) return console.errorCount() > 0 ? 1 : 0;
   if (!opt.selftest) return 0;
   bool ok = renderer->drawCallsLastFrame() > 0;
   std::printf("selftest: draw calls %u -> %s\n", renderer->drawCallsLastFrame(), ok ? "OK" : "NG");
@@ -774,7 +817,8 @@ int main(int argc, char** argv) {
   const Options opt = parseOptions(argc, argv);
   const fs::path root = findProjectRoot(opt, argv[0]);
 
-  sendOutputToLogFileIfNoConsole(root / "logs" / "devibe.log");
+  // Hidden runs (tests, the console used by the AI) write to their own log, never over R's editor log.
+  sendOutputToLogFileIfNoConsole(root / "logs" / (opt.hidden ? "background.log" : "devibe.log"));
   // The splash screen shows while starting, except for tests and screenshots (no window / fixed frames).
   const bool splash = !opt.hidden && opt.frames < 0 && !opt.noSplash;
   const std::string title = std::string("Devibe Engine ") + DEVIBE_VERSION;
@@ -821,7 +865,8 @@ int main(int argc, char** argv) {
   }
   ui::ImGuiLayer imgui;
   if (!imgui.init(*window, *renderer)) return 1;
-  ImGui::GetIO().IniFilename = opt.frames > 0 ? nullptr : "imgui.ini";
+  // hidden runs (tests, the console) never touch R's saved window layout
+  ImGui::GetIO().IniFilename = opt.frames > 0 || opt.hidden ? nullptr : "imgui.ini";
   if (splashScreen) splashScreen->show("エディターの準備…", 0.45f);
 
 
@@ -876,9 +921,11 @@ int main(int argc, char** argv) {
       }
       if (!chosen) return 0;  // the window was closed
     }
-    recent.touch(*chosen, std::chrono::duration_cast<std::chrono::seconds>(
-                              std::chrono::system_clock::now().time_since_epoch()).count());
-    recent.save();
+    if (!opt.hidden || !opt.recentFile.empty()) {  // hidden runs (tests, the console) keep R's recent list as it is
+      recent.touch(*chosen, std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::system_clock::now().time_since_epoch()).count());
+      recent.save();
+    }
     window->setTitle((title + "  -  " + chosen->name).c_str());
     std::printf("Devibe Engine %s started in %.2f s (project %s)\n", DEVIBE_VERSION,
                 window->timeSeconds() - startTime, toUtf8String(chosen->dir).c_str());

@@ -9,6 +9,11 @@
 | エディターを開く | `run.bat` をダブルクリック（コードが変わったときだけビルド）。2 回目からは「Devibe Engine」ショートカットでも開ける |
 | 自動テスト（メモリ検査つき） | `test.bat` をダブルクリック |
 | 自動で歩かせて画面を保存 | `powershell -File scripts\dev.ps1 screenshot` → `build\screenshot.png` |
+| コマンドで動かす（ウィンドウなし） | `powershell -File scripts\dev.ps1 console -Commands "status; list"` |
+
+R がエディターを開いている間も、AI は別のフォルダー（`build\dev`）でビルド・テストを続けられる。
+AI がコードを変えると、エディターの右上に「新しいコードがあります［最新にして開き直す］」が出る。
+エディター下の「コンソール」タブでコマンドを打てる（help で一覧）。詳しくは [docs/background-dev.md](docs/background-dev.md)。
 
 初回はライブラリのダウンロードとビルドで数分かかります。
 
