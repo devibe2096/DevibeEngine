@@ -8,7 +8,11 @@
 #include <string>
 #include <vector>
 
+#include <imgui.h>
+
 #include "code_viewer.h"
+#include "fast_scene_panel.h"
+#include "filesystem_panel.h"
 #include "input_panel.h"
 #include "devibe/canvas/canvas.h"
 #include "devibe/canvas/font.h"
@@ -44,6 +48,17 @@ class Editor {
   bool wantsProjectSwitch() const { return switchProject_; }
 
   void newScene();  // the starter layout
+  const std::filesystem::path& currentFile() const { return currentFile_; }
+  bool isDirty() const { return dirty_; }
+  // Opens a scene from a panel; asks first when the open scene has unsaved changes.
+  // play: start Play mode right after (Fast Scene's Run Scene).
+  void requestOpenScene(const std::filesystem::path& path, bool play);
+  void saveAsThenAddToFastScene();  // "Add Current Scene" on a scene that was never saved
+  void requestThumbnail() { thumbnailWanted_ = true; }  // picture of the 3D view for Fast Scene, next frame
+  FastScenePanel& fastScenes() { return *fast_; }
+  FileSystemPanel& fileSystem() { return *files_; }
+  // Brings a panel's tab to the front next frame (FastScenePanel::kWindowId / FileSystemPanel::kWindowId).
+  void focusPanel(const char* windowId) { focusPanel_ = windowId; }
   bool openScene(const std::filesystem::path& path);
   bool saveScene(const std::filesystem::path& path);
 
@@ -159,7 +174,24 @@ class Editor {
   int contentFolder_ = -1;  // index into project::standardFolders(), -1 = everything
   std::vector<project::Asset> assets_list_;
   float assetsAge_ = 1e9f;  // seconds since the list was read
-  std::filesystem::path pendingOpen_;    // a scene to open on the second double-click when there are unsaved changes
+  std::filesystem::path pendingOpen_;  // a scene waiting for "unsaved changes?" to be answered
+  bool pendingPlay_ = false;
+  bool unsavedPopup_ = false;
+  bool addAfterSave_ = false;
+  bool thumbnailWanted_ = false;
+  void captureThumbnail();
+  void openNow(const std::filesystem::path& path, bool play);
+  // Fast Scene and FileSystem panels, docked as tabs with the outliner and the content browser
+  std::unique_ptr<FastScenePanel> fast_;
+  std::unique_ptr<FileSystemPanel> files_;
+  bool showFast_ = true, showFiles_ = true;
+  bool dockBuilt_ = false;
+  static constexpr const char* kDockSpaceName = "DevibeEditorDock";
+  ImVec4 gameViewRect() const;  // the part of the window not covered by docked panels (x, y, w, h)
+  bool showHints_ = false;  // key hints in the bar at the bottom (off for now; true brings them back)
+  const char* focusPanel_ = nullptr;
+  int focusDelay_ = 0;
+  void buildDefaultDocking();
   char outlinerFilter_[64] = {};
   void drawOutliner(bool ja);
   void drawContentBrowser(bool ja);

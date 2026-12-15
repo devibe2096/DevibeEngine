@@ -1,5 +1,5 @@
 # Logic tests: no window or GPU needed.
-foreach(name ecs movement camera scene interchange canvas input project)
+foreach(name ecs movement camera scene interchange canvas input project panels)
   add_executable(test_${name} test_${name}.cpp)
   target_link_libraries(test_${name} PRIVATE devibe_core nlohmann_json::nlohmann_json)
   devibe_set_warnings(test_${name})
@@ -78,3 +78,10 @@ set_tests_properties(sandbox_lights PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_camera
          COMMAND DevibeSandbox --hidden --new --camera-demo --frames 58 --selftest)
 set_tests_properties(sandbox_camera PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Fast Scene and FileSystem panels, hidden, in a fresh project in the temp folder: add scenes
+# (with pictures of the 3D view), duplicate, groups, reorder, check marks, Edit / Run Scene,
+# back / forward, filter, folder colors.
+add_test(NAME sandbox_panels
+         COMMAND DevibeSandbox --hidden --panels-demo --frames 12 --selftest)
+set_tests_properties(sandbox_panels PROPERTIES LABELS "gpu" TIMEOUT 120)

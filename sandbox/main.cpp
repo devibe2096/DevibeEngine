@@ -28,6 +28,10 @@
 //                       (with --selftest: read scene.gltf and objects.csv back and compare)
 //   --code-tab N        open the code viewer on tab N (0 files, 1 changes, 2 errors)
 //   --code-file F       open the code viewer on file F (--code-line N, --code-search TEXT)
+//   --panels-demo       Fast Scene and FileSystem panels in a fresh project in the temp folder:
+//                       add scenes, pictures, duplicate, groups, reorder, check marks, edit / run,
+//                       back / forward, filter, folder colors (self test)
+//   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem (screenshots)
 //   --selftest          check the demo result, exit code 1 on failure
 //   --screenshot FILE   save the last frame as PNG
 
@@ -60,6 +64,7 @@
 #include "splash.h"
 #include "project_browser.h"
 #include "devibe/project/project.h"
+#include "devibe/project/editor_panels.h"
 
 using namespace devibe;
 using devibe::app::sendOutputToLogFileIfNoConsole;
@@ -88,6 +93,8 @@ struct Options {
   bool play = false;
   bool lightsDemo = false;
   bool axesBackTest = false;
+  bool panelsDemo = false;
+  std::string panel;
   bool lookAt = false;
   float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
   bool noSplash = false;
@@ -126,6 +133,8 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--play")) o.play = true;
     else if (!std::strcmp(a, "--lights-demo")) o.lightsDemo = true;
     else if (!std::strcmp(a, "--axes-back-test")) o.axesBackTest = true;
+    else if (!std::strcmp(a, "--panels-demo")) o.panelsDemo = true;
+    else if (!std::strcmp(a, "--panel")) o.panel = next();
     else if (!std::strcmp(a, "--look-at")) {  // --look-at X Z DISTANCE
       o.lookAt = true;
       o.lookAtX = static_cast<float>(std::atof(next().c_str()));
@@ -163,6 +172,97 @@ fs::path findProjectRoot(const Options& opt, const char* argv0) {
   if (auto r = search(fs::absolute(argv0, ec).parent_path()); !r.empty()) return r;
   return fs::current_path(ec);
 }
+
+// --panels-demo: the Fast Scene and FileSystem panels, through the same functions their buttons call.
+struct PanelsDemo {
+  bool addCurrentOk = false, thumbOk = false, addOk = false, dupOk = false, groupOk = false, moveOk = false;
+  bool checkOk = false, editOk = false, runOk = false, saveOk = false, navOk = false, filterOk = false, colorOk = false;
+  std::size_t pictures = 0;
+
+  void step(int frame, app::Editor& editor) {
+    app::FastScenePanel& fast = editor.fastScenes();
+    app::FileSystemPanel& files = editor.fileSystem();
+    const project::Project& p = editor.project();
+    auto& list = fast.list();
+    switch (frame) {
+      case 0:  // save the starter scene as main, then "Add Current Scene" (its picture is taken this frame)
+        editor.saveScene(p.scenesDir() / "main.scene.json");
+        addCurrentOk = fast.addCurrentScene() && list.scenes.size() == 1 && list.scenes[0].path == "scenes/main.scene.json";
+        break;
+      case 1: {  // a second scene seen from another side, added with "Add Scene"
+        thumbOk = fast.hasThumbnail("scenes/main.scene.json");
+        editor.camera().yawDeg += 120.0f;
+        editor.camera().target = {4.0f, 0.0f, -1.0f};
+        editor.camera().distance = 8.0f;
+        editor.saveScene(p.scenesDir() / "town.scene.json");
+        addOk = fast.addScene("scenes/town.scene.json") && !fast.addScene("scenes/town.scene.json") && list.scenes.size() == 2;
+        break;  // town's picture is taken at the end of this frame
+      }
+      case 2: {  // Duplicate, a group, reorder (inside the group too), check marks
+        dupOk = fast.duplicate(1) && list.scenes.size() == 3 && list.scenes[2].path == "scenes/town_copy.scene.json" &&
+                fs::exists(p.scenesDir() / "town_copy.scene.json") && fast.hasThumbnail("scenes/town_copy.scene.json");
+        list.addGroup("町");
+        list.scenes[1].group = "町";
+        list.scenes[2].group = "町";
+        fast.setGroupFilter("町");
+        groupOk = list.groups.size() == 1;
+        fast.move(2, -1);  // town_copy above town (both in 町)
+        fast.showAllGroups();
+        const bool firstStays = !fast.move(0, -1);
+        moveOk = firstStays && list.scenes[1].path == "scenes/town_copy.scene.json" && list.scenes[2].path == "scenes/town.scene.json";
+        list.scenes[1].checked = true;
+        checkOk = list.removeChecked() == 1 && list.scenes.size() == 2;
+        fast.save();
+        break;
+      }
+      case 3:  // Edit Scene
+        fast.editScene(0);
+        editOk = editor.mode() == app::Mode::Edit && editor.currentFile().filename() == "main.scene.json";
+        break;
+      case 4:  // Run Scene
+        fast.runScene(1);
+        runOk = editor.mode() == app::Mode::Play && editor.currentFile().filename() == "town.scene.json";
+        break;
+      case 5: {  // back to editing; the list was saved into the project
+        editor.setMode(app::Mode::Edit);
+        project::FastSceneList saved;
+        saveOk = project::loadFastScenes(project::fastSceneFile(p), saved) && saved == list;
+        // FileSystem: go into scenes, back, forward
+        const bool in = files.navigate("scenes") && files.currentFolder() == "scenes";
+        const bool noSuch = !files.navigate("no_such_folder") && files.currentFolder() == "scenes";
+        const bool back = files.back() && files.currentFolder().empty();
+        const bool fwd = files.forward() && files.currentFolder() == "scenes" && !files.forward();
+        const bool typed = files.navigate("project://images/") && files.currentFolder() == "images" && files.back();
+        navOk = in && noSuch && back && fwd && typed;
+        files.setFilter("*.scene.json");
+        const auto found = files.filteredFiles();
+        files.setFilter("town");
+        const auto town = files.filteredFiles();
+        files.setFilter("");
+        filterOk = found.size() == 3 && town.size() == 2;
+        files.setFolderColor("scenes/levels", 0xE8574F);
+        project::FolderColors back2;
+        colorOk = files.colors().colorOf("scenes/levels/deep") == 0xE8574Fu && files.colors().colorOf("scenes") == 0xF5A63Cu &&
+                  project::loadFolderColors(project::folderColorFile(p), back2) && back2 == files.colors();
+        fs::create_directories(p.scenesDir() / "levels");
+        // for the picture: both new tabs in front, the open scene chosen
+        fast.select(0);
+        break;
+      }
+      case 7:  // (panels are back after Play mode from here)
+        editor.focusPanel(app::FastScenePanel::kWindowId);
+        break;
+      case 8:
+        editor.focusPanel(app::FileSystemPanel::kWindowId);
+        break;
+      default:
+        break;
+    }
+    pictures = 0;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(project::editorDataDir(p) / "cache" / "thumbnails", ec)) pictures += e.is_regular_file() ? 1 : 0;
+  }
+};
 
 // Scripted mouse/keyboard for --edit-demo. Everything is checked at the end.
 struct EditDemo {
@@ -459,6 +559,10 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   if (opt.lookFrom.size() == 2) editor.lookFromAxis(opt.lookFrom[1] - 'x', opt.lookFrom[0] == '+');
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
+  if (!opt.panel.empty()) {
+    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem"})
+      if (opt.panel == id + 3) editor.focusPanel(id);
+  }
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
   if (!opt.codeFile.empty()) {
     editor.showCodeViewer(true, 0);
@@ -472,6 +576,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   PadDemo padDemo;
   CarryDemo carryDemo;
   CameraDemo cameraDemo;
+  PanelsDemo panelsDemo;
   double lastTime = window->timeSeconds();
   int frame = 0;
   while (!window->shouldClose()) {
@@ -487,6 +592,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
     if (opt.padDemo) padDemo.step(frame, editor);
     if (opt.carryDemo) carryDemo.step(frame, editor, in);
     if (opt.cameraDemo) cameraDemo.step(frame, editor, in);
+    if (opt.panelsDemo) panelsDemo.step(frame, editor);
 
     const double now = window->timeSeconds();
     float dt = opt.frames > 0 ? kFixedDt : static_cast<float>(now - lastTime);
@@ -588,6 +694,26 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
                         : "axes: perspective view -> axis -> middle click back to perspective",
              straight && back);
     }
+  }
+  if (opt.panelsDemo) {
+    auto report = [&](const char* what, bool v) {
+      std::printf("selftest: %s -> %s\n", what, v ? "OK" : "NG");
+      ok = ok && v;
+    };
+    report("Fast Scene: Add Current Scene lists the open scene", panelsDemo.addCurrentOk);
+    report("Fast Scene: a picture of the 3D view is saved for it", panelsDemo.thumbOk);
+    report("Fast Scene: Add Scene adds once (not twice)", panelsDemo.addOk);
+    report("Fast Scene: Duplicate copies the file and its picture", panelsDemo.dupOk);
+    report("Fast Scene: groups", panelsDemo.groupOk);
+    report("Fast Scene: reorder inside a group, top stays top", panelsDemo.moveOk);
+    report("Fast Scene: checked scenes are removed together", panelsDemo.checkOk);
+    report("Fast Scene: Edit Scene opens it for editing", panelsDemo.editOk);
+    report("Fast Scene: Run Scene opens it and plays", panelsDemo.runOk);
+    report("Fast Scene: the list is saved in the project", panelsDemo.saveOk);
+    report("Fast Scene: pictures were written", panelsDemo.pictures >= 3);
+    report("FileSystem: go into a folder, back, forward, typed path", panelsDemo.navOk);
+    report("FileSystem: filter (*.scene.json / words)", panelsDemo.filterOk);
+    report("FileSystem: folder colors (own, inherited, standard, saved)", panelsDemo.colorOk);
   }
   if (opt.carryDemo) {
     auto report = [&](const char* what, bool v) {
@@ -705,6 +831,17 @@ int main(int argc, char** argv) {
   if (!opt.project.empty()) {
     std::string error;
     chosen = project::loadProject(fs::absolute(opt.project), &error);
+    if (!chosen) {
+      std::fprintf(stderr, "%s\n", error.c_str());
+      return 1;
+    }
+  } else if (opt.panelsDemo) {
+    // a fresh project, so the test never writes into a real one
+    const fs::path dir = fs::temp_directory_path() / "devibe_panels_demo" / "PanelsDemo";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    std::string error;
+    chosen = project::createProject(dir, "Panels demo", DEVIBE_VERSION, &error);
     if (!chosen) {
       std::fprintf(stderr, "%s\n", error.c_str());
       return 1;

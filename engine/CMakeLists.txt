@@ -7,6 +7,7 @@ add_library(devibe_core STATIC
   src/platform/keys.cpp
   src/input/actions.cpp
   src/project/project.cpp
+  src/project/editor_panels.cpp
   src/interchange/gltf.cpp
   src/canvas/font.cpp
   src/canvas/canvas.cpp

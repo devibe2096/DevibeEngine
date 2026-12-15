@@ -125,6 +125,8 @@ class Renderer {
   virtual TextureHandle createTexture(const TextureDesc& desc) = 0;
   // Replace part of a texture (rows top to bottom, w*h*4 bytes). Used for font glyphs.
   virtual void updateTexture(TextureHandle texture, int x, int y, int w, int h, const std::uint8_t* rgba) = 0;
+  // The id the editor panels (Dear ImGui) draw this texture with, e.g. ImGui::Image. 0 if unknown.
+  virtual std::uint64_t uiTextureId(TextureHandle texture) const = 0;
 
   // One frame: beginFrame -> setViewProjection -> submit... -> endFrame
   virtual void beginFrame(int framebufferWidth, int framebufferHeight, glm::vec4 clearColor) = 0;

@@ -7,3 +7,6 @@ imgui.ini
 /exports/
 /logs/
 /Devibe Engine.lnk
+
+# editor pictures of scenes (Fast Scene), made again when missing
+.devibe/cache/

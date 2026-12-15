@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>  // DockBuilder: the first layout of the docked tabs
 
 #include "devibe/interchange/interchange.h"
 #include "devibe/platform/window.h"
@@ -20,12 +22,14 @@
 #include "devibe/scene/lights.h"
 #include "devibe/scene/post_volume.h"
 #include "devibe/version.h"
+#include "devibe/core/image_io.h"
+#include "devibe/project/editor_panels.h"
 
 namespace devibe::app {
 namespace {
-constexpr float kRightColumn = 330.0f;    // outliner and details width
-constexpr float kOutlinerHeight = 230.0f;
-constexpr float kContentHeight = 190.0f;  // content browser at the bottom
+constexpr float kRightColumn = 400.0f;    // outliner and details width
+constexpr float kOutlinerHeight = 300.0f;  // outliner | Fast Scene tabs
+constexpr float kContentHeight = 220.0f;   // content browser | FileSystem tabs at the bottom
 }  // namespace
 
 namespace {
@@ -89,6 +93,54 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   uiRenderer_ = std::make_unique<canvas::CanvasRenderer>(renderer_, toUtf8(project_.dir));
   gameInput_ = std::make_unique<GameInput>(project_.inputFile());
   reloadHud();
+  fast_ = std::make_unique<FastScenePanel>(*this, renderer_);
+  files_ = std::make_unique<FileSystemPanel>(*this, *fast_);
+  fast_->load();
+  files_->load();
+}
+
+void Editor::requestOpenScene(const fs::path& path, bool play) {
+  if (dirty_) {  // ask first: save / don't save / cancel
+    pendingOpen_ = path;
+    pendingPlay_ = play;
+    unsavedPopup_ = true;
+    return;
+  }
+  openNow(path, play);
+}
+
+void Editor::openNow(const fs::path& path, bool play) {
+  if (openScene(path) && play) setMode(Mode::Play);
+}
+
+void Editor::saveAsThenAddToFastScene() {
+  addAfterSave_ = true;
+  saveAsPopup_ = true;
+}
+
+void Editor::captureThumbnail() {
+  thumbnailWanted_ = false;
+  const std::string rel = project::projectRelative(project_, currentFile_);
+  const int w = window_.framebufferWidth(), h = window_.framebufferHeight();
+  if (rel.empty() || w <= 0 || h <= 0) return;
+  auto pixels = renderer_.readPixels(w, h);
+  // only the part the panels leave free (what the user sees of the scene)
+  ImVec4 view = gameViewRect();
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  if (display.x <= 0 || display.y <= 0 || view.z < 16 || view.w < 16) view = ImVec4{0, 0, display.x, display.y};  // before the first UI frame
+  if (display.x <= 0 || display.y <= 0) view = ImVec4{0, 0, static_cast<float>(w), static_cast<float>(h)};
+  const float sx = display.x > 0 ? static_cast<float>(w) / display.x : 1.0f;
+  const float sy = display.y > 0 ? static_cast<float>(h) / display.y : 1.0f;
+  const int x0 = std::clamp(static_cast<int>(view.x * sx), 0, w - 1), y0 = std::clamp(static_cast<int>(view.y * sy), 0, h - 1);
+  const int cw = std::clamp(static_cast<int>(view.z * sx), 1, w - x0), ch = std::clamp(static_cast<int>(view.w * sy), 1, h - y0);
+  std::vector<std::uint8_t> crop(static_cast<std::size_t>(cw) * ch * 4);
+  for (int y = 0; y < ch; ++y)
+    std::copy_n(&pixels[(static_cast<std::size_t>(y0 + y) * w + x0) * 4], static_cast<std::size_t>(cw) * 4, &crop[static_cast<std::size_t>(y) * cw * 4]);
+  const auto small = project::makeThumbnail(crop, cw, ch, FastScenePanel::kThumbW, FastScenePanel::kThumbH);
+  const fs::path file = project::thumbnailFile(project_, rel);
+  std::error_code ec;
+  fs::create_directories(file.parent_path(), ec);
+  if (writePng(toUtf8(file), FastScenePanel::kThumbW, FastScenePanel::kThumbH, small)) fast_->thumbnailChanged(rel);
 }
 
 bool Editor::reloadHud() {
@@ -216,6 +268,7 @@ bool Editor::openScene(const fs::path& path) {
   selected_ = ecs::kNullEntity;
   currentFile_ = path;
   dirty_ = false;
+  if (fast_ && !fast_->hasThumbnail(project::projectRelative(project_, path))) requestThumbnail();
   setStatus("読み込みました: " + toUtf8(path.filename()) +
             (skipped ? "（知らない種類 " + std::to_string(skipped) + " 個は飛ばしました）" : ""));
   return true;
@@ -235,6 +288,11 @@ bool Editor::saveScene(const fs::path& path) {
   currentFile_ = path;
   dirty_ = false;
   setStatus("保存しました: " + toUtf8(path.filename()));
+  requestThumbnail();  // Fast Scene shows the scene as it was saved
+  if (addAfterSave_) {
+    addAfterSave_ = false;
+    fast_->addCurrentScene();
+  }
   return true;
 }
 
@@ -853,6 +911,8 @@ void Editor::render() {
     uiRenderer_->draw({&hud_}, uiCatalog_, uiFont_);
   }
   renderer_.endFrame();
+  // the picture for Fast Scene: the 3D view only (the panels are drawn after this)
+  if (thumbnailWanted_ && mode_ == Mode::Edit) captureThumbnail();
 }
 
 // ---------------------------------------------------------------- UI
@@ -861,26 +921,49 @@ void Editor::drawUi() {
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
   drawSelectedGizmo();
+  const bool docked = showPanels_ && mode_ == Mode::Edit;
+  if (docked) {
+    if (!dockBuilt_) buildDefaultDocking();
+    ImGui::DockSpaceOverViewport(ImHashStr(kDockSpaceName), ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+  }
+  // docked panels are not see-through (the 3D view shows only in the middle)
+  ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+  bg.w = 1.0f;
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
   if (showPanels_) {
+    if (focusDelay_ > 0) --focusDelay_;  // the tabs need a frame after the layout is made
+    auto focus = [&](const char* id) {  // focusPanel(): bring that tab to the front
+      if (focusPanel_ && focusDelay_ == 0 && std::strcmp(focusPanel_, id) == 0 && mode_ == Mode::Edit) {
+        ImGui::SetNextWindowFocus();
+        focusPanel_ = nullptr;
+      }
+    };
+    focus("###tools");
     drawToolPanel(ja);
     if (mode_ == Mode::Edit) {
+      focus("###outliner");
       drawOutliner(ja);
+      focus(FastScenePanel::kWindowId);
+      if (showFast_) fast_->draw(ja, &showFast_);
+      focus("###details");
       drawInspector(ja);
+      focus("###content");
       if (showContent_) drawContentBrowser(ja);
+      focus(FileSystemPanel::kWindowId);
+      if (showFiles_) files_->draw(ja, &showFiles_);
     }
   }
+  ImGui::PopStyleColor();
   drawStatusBar(ja);
   drawFilePopups(ja);
   if (showCode_) code_.draw(&showCode_, ja, imgui_.codeFont());
   if (showInput_) gameInput_->drawSettings(&showInput_, ja);
   if (mode_ == Mode::Edit) {
     // corner axes, bottom right above the status bar
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    // bottom right of the game view (left of the right-hand tabs, above the bottom tabs)
+    const ImVec4 view = gameViewRect();
     const float r = 46.0f;
-    // left of the right-hand column (outliner / details), above the content browser
-    const float right = showPanels_ ? kRightColumn + 20.0f : 0.0f;
-    const float bottom = showPanels_ && showContent_ ? kContentHeight + 10.0f : 0.0f;
-    const glm::vec2 center{vp->WorkPos.x + vp->WorkSize.x - right - r - 30.0f, vp->WorkPos.y + vp->WorkSize.y - bottom - r - 70.0f};
+    const glm::vec2 center{view.x + view.z - r - 30.0f, view.y + view.w - r - 50.0f};
     bool middle = false;
     const auto v = drawViewAxes(camera_.view(), center, r, ja, &middle);
     if (middle) restoreViewBeforeAxes();
@@ -893,6 +976,39 @@ void Editor::drawUi() {
       }
     }
   }
+}
+
+// The editor's layout, made again every time the editor opens (older saved layouts in imgui.ini
+// are not used for these panels). The whole window is one dock area like Unreal's editor:
+//   right, full height : 道具 | アウトライナー | Fast Scene | 詳細   (tabs)
+//   bottom             : コンテンツ | FileSystem                    (tabs)
+//   the rest           : the game view (nothing covers it, no gaps between panels)
+// Tabs can still be dragged elsewhere while the editor is open.
+void Editor::buildDefaultDocking() {
+  dockBuilt_ = true;
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  const ImGuiID root = ImHashStr(kDockSpaceName);
+  ImGui::DockBuilderRemoveNode(root);
+  ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderSetNodePos(root, vp->WorkPos);
+  ImGui::DockBuilderSetNodeSize(root, vp->WorkSize);
+  ImGuiID view = root;
+  const ImGuiID right = ImGui::DockBuilderSplitNode(view, ImGuiDir_Right, std::clamp(kRightColumn / vp->WorkSize.x, 0.15f, 0.5f), nullptr, &view);
+  const ImGuiID bottom = ImGui::DockBuilderSplitNode(view, ImGuiDir_Down, std::clamp(kContentHeight / vp->WorkSize.y, 0.15f, 0.5f), nullptr, &view);
+  for (const char* w : {"###tools", "###outliner", FastScenePanel::kWindowId, "###details"}) ImGui::DockBuilderDockWindow(w, right);
+  for (const char* w : {"###content", FileSystemPanel::kWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+  ImGui::DockBuilderFinish(root);
+  if (!focusPanel_) focusPanel_ = "###tools";  // the front tab on the right at start
+  focusDelay_ = 3;
+}
+
+ImVec4 Editor::gameViewRect() const {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  if (showPanels_ && mode_ == Mode::Edit) {
+    if (const ImGuiDockNode* c = ImGui::DockBuilderGetCentralNode(ImHashStr(kDockSpaceName)))
+      return ImVec4{c->Pos.x, c->Pos.y, c->Size.x, c->Size.y};
+  }
+  return ImVec4{vp->WorkPos.x, vp->WorkPos.y, vp->WorkSize.x, vp->WorkSize.y};
 }
 
 void Editor::drawSelectedGizmo() {
@@ -939,10 +1055,13 @@ void Editor::drawToolPanel(bool ja) {
     ImGui::End();
     return;
   }
+  // a tab next to the outliner and Fast Scene (buildDefaultDocking); scrolls when it is taller than the tab
   ImGui::SetNextWindowPos(ImVec2{10, 10}, ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSizeConstraints(ImVec2{290, 0}, ImVec2{290, 10000});
-  ImGui::Begin(T(ja, "道具###tools", "Tools###tools"), nullptr,
-               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+  ImGui::SetNextWindowSize(ImVec2{kRightColumn, kOutlinerHeight}, ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin(T(ja, "道具###tools", "Tools###tools"), nullptr, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();  // another tab is in front
+    return;
+  }
 
   const float full = ImGui::GetContentRegionAvail().x;
   const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
@@ -1172,7 +1291,10 @@ void Editor::drawOutliner(bool ja) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 10}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
   ImGui::SetNextWindowSize(ImVec2{kRightColumn, kOutlinerHeight}, ImGuiCond_FirstUseEver);
-  ImGui::Begin(T(ja, "アウトライナー###outliner", "Outliner###outliner"), nullptr, ImGuiWindowFlags_NoCollapse);
+  if (!ImGui::Begin(T(ja, "アウトライナー###outliner", "Outliner###outliner"), nullptr, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();  // another tab is in front
+    return;
+  }
   ImGui::SetNextItemWidth(-1);
   ImGui::InputTextWithHint("##filter", T(ja, "名前で絞り込む", "Search"), outlinerFilter_, sizeof(outlinerFilter_));
   const std::string filter = outlinerFilter_;
@@ -1199,7 +1321,7 @@ void Editor::drawOutliner(bool ja) {
 
 void Editor::drawContentBrowser(bool ja) {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
-  const float left = 310.0f, right = kRightColumn + 20.0f;
+  const float left = 10.0f, right = kRightColumn + 20.0f;
   ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + left, vp->WorkPos.y + vp->WorkSize.y - 34.0f}, ImGuiCond_FirstUseEver, ImVec2{0, 1});
   ImGui::SetNextWindowSize(ImVec2{std::max(300.0f, vp->WorkSize.x - left - right), kContentHeight}, ImGuiCond_FirstUseEver);
   if (!ImGui::Begin(T(ja, "コンテンツ (Ctrl+Space)###content", "Content (Ctrl+Space)###content"), &showContent_,
@@ -1250,15 +1372,8 @@ void Editor::drawContentBrowser(bool ja) {
       ImGui::SetTooltip("%s\n%.1f KB", toUtf8(a.relative).c_str(), static_cast<double>(a.bytes) / 1024.0);
       if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         const fs::path full = project_.dir / a.relative;
-        if (!isScene) {
-          openWithSystem(full);
-        } else if (dirty_ && pendingOpen_ != full) {
-          pendingOpen_ = full;
-          setStatus("保存していない変更があります。もう一度ダブルクリックすると、保存せずに開きます");
-        } else {
-          pendingOpen_.clear();
-          openScene(full);
-        }
+        if (!isScene) openWithSystem(full);
+        else requestOpenScene(full, false);
       }
     }
     ImGui::PopID();
@@ -1269,13 +1384,14 @@ void Editor::drawContentBrowser(bool ja) {
 }
 
 void Editor::drawInspector(bool ja) {
+  // a tab on the right (buildDefaultDocking); the sizes below are for when it is dragged out
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x + vp->WorkSize.x - 10, vp->WorkPos.y + 20 + kOutlinerHeight}, ImGuiCond_FirstUseEver, ImVec2{1, 0});
-  const bool volume = reg_.valid(selected_) && reg_.has<scene::PostVolume>(selected_);
-  const float width = volume ? 430.0f : kRightColumn;  // the volume's labels are longer
-  ImGui::SetNextWindowSizeConstraints(ImVec2{width, 0}, ImVec2{width, vp->WorkSize.y - kOutlinerHeight - 70.0f});
-  ImGui::Begin(T(ja, "詳細（選んだ物）###details", "Details###details"), nullptr,
-               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize);
+  ImGui::SetNextWindowSize(ImVec2{kRightColumn, 400.0f}, ImGuiCond_FirstUseEver);
+  if (!ImGui::Begin(T(ja, "詳細###details", "Details###details"), nullptr, ImGuiWindowFlags_NoCollapse)) {
+    ImGui::End();  // another tab is in front
+    return;
+  }
 
   if (!reg_.valid(selected_)) {
     ImGui::TextWrapped("%s", T(ja, "物をクリックすると、ここで位置・向き・大きさ・色を数字で変えられます。",
@@ -1351,16 +1467,19 @@ void Editor::drawInspector(bool ja) {
 }
 
 void Editor::drawStatusBar(bool ja) {
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  if (!showHints_ && (statusTime_ <= 0.0f || status_.empty())) return;  // nothing to say: no bar
+  const ImVec4 view = gameViewRect();  // inside the game view, so it never covers a panel
   const float h = ImGui::GetFrameHeight() + 8.0f;
-  ImGui::SetNextWindowPos(ImVec2{vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - h});
-  ImGui::SetNextWindowSize(ImVec2{vp->WorkSize.x, h});
+  ImGui::SetNextWindowPos(ImVec2{view.x, view.y + view.w - h});
+  ImGui::SetNextWindowSize(ImVec2{view.z, h});
   ImGui::SetNextWindowBgAlpha(0.75f);
   ImGui::Begin("##status", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking);
   const char* hint = "";
-  if (mode_ == Mode::Play) {
+  if (!showHints_) {
+    // the key hints are off for now: only messages (saved, opened ...) show here
+  } else if (mode_ == Mode::Play) {
     hint = T(ja, "プレイ中: WASD・左スティック 移動 / Shift 走る / Space ジャンプ / F ブロックを持つ・置く / Q,E・右スティック カメラ / Esc か Tab で編集に戻る（置いた物は元の位置に戻ります）",
              "Play: WASD move / Shift run / Q,E camera / Esc or Tab back to edit");
   } else if (tool_ == Tool::Place) {
@@ -1374,7 +1493,7 @@ void Editor::drawStatusBar(bool ja) {
     ImGui::TextColored(ImVec4{1.0f, 0.85f, 0.4f, 1.0f}, "%s", status_.c_str());
     ImGui::SameLine(0.0f, 30.0f);
   }
-  ImGui::TextDisabled("%s", hint);
+  if (hint[0] != '\0') ImGui::TextDisabled("%s", hint);
   ImGui::End();
 }
 
@@ -1439,6 +1558,32 @@ void Editor::drawFilePopups(bool ja) {
     if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
+  if (unsavedPopup_) {
+    ImGui::OpenPopup("unsaved_changes");
+    unsavedPopup_ = false;
+  }
+  if (ImGui::BeginPopupModal("unsaved_changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(T(ja, "いまのシーンに保存していない変更があります。", "The open scene has unsaved changes."));
+    ImGui::TextDisabled("→ %s", toUtf8(pendingOpen_.filename()).c_str());
+    const fs::path target = pendingOpen_;
+    const bool play = pendingPlay_;
+    if (ImGui::Button(T(ja, "保存して開く", "Save and open"))) {
+      ImGui::CloseCurrentPopup();
+      if (currentFile_.empty()) {
+        saveAsPopup_ = true;  // never saved: the name first (then open it again from the panel)
+      } else if (saveScene(currentFile_)) {
+        openNow(target, play);
+      }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "保存せずに開く", "Open without saving"))) {
+      ImGui::CloseCurrentPopup();
+      openNow(target, play);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
   if (ImGui::BeginPopupModal("save_scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::TextUnformatted(T(ja, "シーンの名前（英数字がおすすめ）", "Scene name"));
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -1452,7 +1597,10 @@ void Editor::drawFilePopups(bool ja) {
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button(T(ja, "やめる", "Cancel"))) ImGui::CloseCurrentPopup();
+    if (ImGui::Button(T(ja, "やめる", "Cancel"))) {
+      addAfterSave_ = false;
+      ImGui::CloseCurrentPopup();
+    }
     ImGui::EndPopup();
   }
 }

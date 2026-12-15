@@ -456,6 +456,11 @@ class OpenGLRenderer final : public Renderer {
     return MeshHandle{static_cast<std::uint32_t>(meshes_.size())};
   }
 
+  std::uint64_t uiTextureId(TextureHandle texture) const override {
+    if (!texture.valid() || texture.id > textures_.size()) return 0;
+    return textures_[texture.id - 1];  // the OpenGL backend of ImGui takes the GL texture name
+  }
+
   TextureHandle createTexture(const TextureDesc& desc) override {
     GLuint tex = 0;
     GenTextures(1, &tex);
