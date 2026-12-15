@@ -1,7 +1,7 @@
 # 進化の池（モジュール evolution）
 
 生き物の体と動きが世代ごとに進化していく様子を見る、育成シム向けの小さな部品。
-同じ仕組みの Godot 版が `C:\_github\dev\EvoPond`（GitHub: devibe2096/EvoPond）にある。
+同じ仕組みの Godot 版が `C:\_github\godot\EvoPond` にある（Diversion で管理。リポジトリ名 EvoPond）。
 
 池を泳ぐ 24 ひきがえさを取り合い、よく食べた上位 6 ひきが親になって、遺伝子をまぜて少し変えた子を生む。
 これをくり返すと、体の形・ひれ・泳ぎ方が世代ごとに変わっていく。
