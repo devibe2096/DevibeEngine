@@ -25,11 +25,16 @@ enum class PrefabKind : std::uint8_t {
   DirtBlock,   // 1 m block whose soil look is drawn by the shader
   GrassBlock,  // same, with grass on top
   PostVolume,  // invisible box that changes the look of the picture (post process volume)
+  DirectionalLight,  // the sun: parallel light from one direction
+  PointLight,        // a bulb: light in every direction from a point
+  SpotLight,         // a cone of light
+  SkyLight,          // light from the whole sky (ambient)
   Count
 };
 
 // Volume: an invisible box (shown only while editing), nothing stands on it.
-enum class PrefabShape : std::uint8_t { Billboard, Box, Ramp, Cylinder, Sphere, Cone, Volume };
+// Light: a light source (a small marker while editing, nothing in play).
+enum class PrefabShape : std::uint8_t { Billboard, Box, Ramp, Cylinder, Sphere, Cone, Volume, Light };
 
 struct PrefabInfo {
   PrefabKind kind;
@@ -48,7 +53,9 @@ std::span<const PrefabInfo> allPrefabs();
 const PrefabInfo& prefabInfo(PrefabKind kind);
 std::optional<PrefabKind> prefabFromId(std::string_view id);
 
-inline bool isSolidShape(PrefabShape s) { return s != PrefabShape::Billboard && s != PrefabShape::Volume; }
+inline bool isSolidShape(PrefabShape s) {
+  return s != PrefabShape::Billboard && s != PrefabShape::Volume && s != PrefabShape::Light;
+}
 inline bool isRoundShape(PrefabShape s) {
   return s == PrefabShape::Cylinder || s == PrefabShape::Sphere || s == PrefabShape::Cone;
 }

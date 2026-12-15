@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include "devibe/scene/lights.h"
 #include "devibe/scene/post_volume.h"
 #include "devibe/scene/prefabs.h"
 
@@ -19,6 +20,7 @@ struct ObjectData {
   glm::vec3 scale{1.0f};
   glm::vec4 color{1.0f};
   PostVolume volume;  // only used by PrefabKind::PostVolume
+  Light light;        // only used by the light kinds
 
   bool operator==(const ObjectData&) const = default;
 };

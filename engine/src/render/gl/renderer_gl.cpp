@@ -55,9 +55,35 @@ uniform vec4 uTint;
 uniform float uAlphaCutoff;
 uniform vec3 uFogColor;
 uniform int uLit;
-uniform vec3 uSun;      // sun color x intensity
-uniform vec3 uAmbient;  // ambient color x intensity
+uniform vec3 uSun;        // sun color x intensity
+uniform vec3 uSunDir;     // toward the sun
+uniform vec3 uSky;        // ambient from above
+uniform vec3 uGround;     // ambient from below
+const int kMaxLights = 16;
+uniform int uLightCount;
+uniform vec3 uLightPos[kMaxLights];
+uniform vec3 uLightColor[kMaxLights];
+uniform vec3 uLightDir[kMaxLights];
+uniform vec4 uLightParams[kMaxLights];  // range, cos inner, cos outer, spot (1) or point (0)
 out vec4 oColor;
+
+// Point and spot lights at this spot. n = surface normal, or zero for paper sprites (lit from any side).
+vec3 localLights(vec3 p, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < uLightCount; ++i) {
+    vec3 toLight = uLightPos[i] - p;
+    float d = length(toLight);
+    vec4 prm = uLightParams[i];
+    if (d >= prm.x) continue;
+    vec3 l = toLight / max(d, 1e-4);
+    float f = 1.0 - (d * d) / (prm.x * prm.x);
+    float atten = f * f;
+    float facing = dot(n, n) > 0.0 ? max(dot(n, l), 0.0) : 0.6;
+    if (prm.w > 0.5) atten *= smoothstep(prm.z, prm.y, dot(-l, uLightDir[i]));
+    sum += uLightColor[i] * atten * facing;
+  }
+  return sum;
+}
 
 // ---- block surfaces made in the shader: a 16x16 grid of flat-colored "pixels" per face ----
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -100,11 +126,13 @@ void main() {
     vec2 uv = (an.y >= an.x && an.y >= an.z) ? vWorldPos.xz
             : (an.x >= an.z ? vWorldPos.zy : vWorldPos.xy);
     c = (uMaterial == 0 ? texture(uTexture, uv) : vec4(blockSurface(uMaterial), 1.0)) * uTint;
-    float sun = max(dot(n, normalize(vec3(0.45, 0.85, 0.30))), 0.0);
-    c.rgb *= (0.50 + 0.10 * n.y) * uAmbient + 0.42 * sun * uSun;
+    float sun = max(dot(n, uSunDir), 0.0);
+    vec3 ambient = mix(uGround, uSky, 0.5 + 0.5 * n.y) * (0.50 + 0.10 * n.y);
+    c.rgb *= ambient + 0.42 * sun * uSun + localLights(vWorldPos, n);
   } else {
     c = texture(uTexture, vUV) * uTint;
-    c.rgb *= 0.58 * uAmbient + 0.42 * uSun;  // paper sprites take the scene's light color too
+    // paper sprites take the scene's light color too (lit evenly, from any side)
+    c.rgb *= 0.58 * mix(uGround, uSky, 0.75) + 0.42 * uSun + localLights(vWorldPos, vec3(0.0));
   }
   if (c.a < uAlphaCutoff) discard;
   // gentle distance haze so the far ground fades into the sky
@@ -306,7 +334,14 @@ class OpenGLRenderer final : public Renderer {
     uLit_ = GetUniformLocation(program_, "uLit");
     uMaterial_ = GetUniformLocation(program_, "uMaterial");
     uSun_ = GetUniformLocation(program_, "uSun");
-    uAmbient_ = GetUniformLocation(program_, "uAmbient");
+    uSunDir_ = GetUniformLocation(program_, "uSunDir");
+    uSky_ = GetUniformLocation(program_, "uSky");
+    uGround_ = GetUniformLocation(program_, "uGround");
+    uLightCount_ = GetUniformLocation(program_, "uLightCount");
+    uLightPos_ = GetUniformLocation(program_, "uLightPos");
+    uLightColor_ = GetUniformLocation(program_, "uLightColor");
+    uLightDir_ = GetUniformLocation(program_, "uLightDir");
+    uLightParams_ = GetUniformLocation(program_, "uLightParams");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
 
@@ -442,6 +477,8 @@ class OpenGLRenderer final : public Renderer {
 
   void beginFrame(int width, int height, glm::vec4 clear) override {
     items_.clear();
+    lights_ = SceneLights{};  // each frame starts with the built-in sun and sky
+    post_ = PostProcessSettings{};
     overlayVertices_.clear();
     overlayIndices_.clear();
     overlayCommands_.clear();
@@ -459,6 +496,38 @@ class OpenGLRenderer final : public Renderer {
 
   void submit(const DrawItem& item) override { items_.push_back(item); }
 
+  void setLights(const SceneLights& lights) override { lights_ = lights; }
+
+  void uploadLights() {
+    // the post process light settings tint and scale the scene's lights
+    const glm::vec3 sunMul = post_.sunColor * post_.sunIntensity;
+    const glm::vec3 ambMul = post_.ambientColor * post_.ambientIntensity;
+    const glm::vec3 sun = lights_.sunColor * sunMul;
+    const glm::vec3 sky = lights_.skyColor * ambMul, ground = lights_.groundColor * ambMul;
+    const glm::vec3 dir = glm::length(lights_.sunDirection) > 1e-4f ? glm::normalize(lights_.sunDirection) : glm::vec3{0, 1, 0};
+    Uniform3fv(uSun_, 1, glm::value_ptr(sun));
+    Uniform3fv(uSunDir_, 1, glm::value_ptr(dir));
+    Uniform3fv(uSky_, 1, glm::value_ptr(sky));
+    Uniform3fv(uGround_, 1, glm::value_ptr(ground));
+    const std::size_t n = std::min(lights_.locals.size(), kMaxLocalLights);
+    std::array<glm::vec3, kMaxLocalLights> pos{}, col{}, ldir{};
+    std::array<glm::vec4, kMaxLocalLights> prm{};
+    for (std::size_t i = 0; i < n; ++i) {
+      const LocalLight& l = lights_.locals[i];
+      pos[i] = l.position;
+      col[i] = l.color * sunMul;  // placed lights follow the volume's light tint too
+      ldir[i] = glm::length(l.direction) > 1e-4f ? glm::normalize(l.direction) : glm::vec3{0, -1, 0};
+      prm[i] = {std::max(l.range, 0.01f), l.cosInner, l.cosOuter, l.spot ? 1.0f : 0.0f};
+    }
+    Uniform1i(uLightCount_, static_cast<GLint>(n));
+    if (n > 0) {
+      Uniform3fv(uLightPos_, static_cast<GLsizei>(n), glm::value_ptr(pos[0]));
+      Uniform3fv(uLightColor_, static_cast<GLsizei>(n), glm::value_ptr(col[0]));
+      Uniform3fv(uLightDir_, static_cast<GLsizei>(n), glm::value_ptr(ldir[0]));
+      Uniform4fv(uLightParams_, static_cast<GLsizei>(n), glm::value_ptr(prm[0]));
+    }
+  }
+
   void setPostProcess(const PostProcessSettings& settings, glm::vec3 eye) override {
     post_ = settings;
     eye_ = eye;
@@ -474,10 +543,7 @@ class OpenGLRenderer final : public Renderer {
       Clear(kColorBufferBit | kDepthBufferBit);
     }
     UseProgram(program_);
-    const glm::vec3 sun = post_.sunColor * post_.sunIntensity;
-    const glm::vec3 ambient = post_.ambientColor * post_.ambientIntensity;
-    Uniform3fv(uSun_, 1, glm::value_ptr(sun));
-    Uniform3fv(uAmbient_, 1, glm::value_ptr(ambient));
+    uploadLights();
     UniformMatrix4fv(uViewProjection_, 1, kFalse, glm::value_ptr(viewProjection_));
     Uniform3f(uFogColor_, clearColor_.r, clearColor_.g, clearColor_.b);
     ActiveTexture(kTexture0);
@@ -721,7 +787,9 @@ class OpenGLRenderer final : public Renderer {
   bool loaded_ = false;
   GLuint program_ = 0;
   GLint uViewProjection_ = -1, uModel_ = -1, uUVScale_ = -1, uTint_ = -1, uAlphaCutoff_ = -1,
-        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1, uSun_ = -1, uAmbient_ = -1;
+        uFogColor_ = -1, uLit_ = -1, uMaterial_ = -1, uSun_ = -1, uSunDir_ = -1, uSky_ = -1, uGround_ = -1,
+        uLightCount_ = -1, uLightPos_ = -1, uLightColor_ = -1, uLightDir_ = -1, uLightParams_ = -1;
+  SceneLights lights_;
   PostProcessSettings post_;
   glm::vec3 eye_{0.0f};
   GLuint downsampleProgram_ = 0, blurProgram_ = 0, compositeProgram_ = 0, fullscreenVao_ = 0;

@@ -68,3 +68,8 @@ set_tests_properties(sandbox_axes_back PROPERTIES LABELS "gpu" TIMEOUT 120)
 add_test(NAME sandbox_hd2d
          COMMAND DevibeSandbox --hidden --new --hd2d --play --frames 10 --selftest)
 set_tests_properties(sandbox_hd2d PROPERTIES LABELS "gpu" TIMEOUT 120)
+
+# Placed lights (sun, sky, lamp, spot) together with an HD-2D volume: draws in play mode.
+add_test(NAME sandbox_lights
+         COMMAND DevibeSandbox --hidden --new --lights-demo --hd2d --play --frames 10 --selftest)
+set_tests_properties(sandbox_lights PROPERTIES LABELS "gpu" TIMEOUT 120)

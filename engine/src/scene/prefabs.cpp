@@ -23,6 +23,14 @@ constexpr std::array<PrefabInfo, static_cast<std::size_t>(PrefabKind::Count)> kP
      render::SurfaceMaterial::Grass},
     {PrefabKind::PostVolume, "post_volume", "見た目の箱（ポストプロセス）", "Post process volume", PrefabShape::Volume,
      {6, 3, 6}, {0.70f, 0.45f, 1.0f, 1}, {1, 1}, true},
+    {PrefabKind::DirectionalLight, "directional_light", "太陽光（ディレクショナル）", "Directional light", PrefabShape::Light,
+     {1, 1, 1}, {1.0f, 0.85f, 0.35f, 1}, {1, 1}, true},
+    {PrefabKind::PointLight, "point_light", "ポイントライト", "Point light", PrefabShape::Light, {1, 1, 1},
+     {1.0f, 0.72f, 0.40f, 1}, {1, 1}, true},
+    {PrefabKind::SpotLight, "spot_light", "スポットライト", "Spot light", PrefabShape::Light, {1, 1, 1},
+     {0.75f, 0.85f, 1.0f, 1}, {1, 1}, true},
+    {PrefabKind::SkyLight, "sky_light", "空の光（スカイライト）", "Sky light", PrefabShape::Light, {1, 1, 1},
+     {0.60f, 0.80f, 1.0f, 1}, {1, 1}, true},
 }};
 
 }  // namespace

@@ -68,6 +68,9 @@ void renderShapesSystem(ecs::Registry& registry, render::Renderer& renderer, con
 inline constexpr float kVolumeMarkerSize = 0.5f;
 void renderVolumes(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
                    ecs::Entity highlighted, float timeSeconds);
+// Light sources, seen only while editing: a small marker in the light's color (and its direction).
+void renderLightMarkers(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
+                        ecs::Entity highlighted, float timeSeconds);
 void renderSelectionRing(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
                          ecs::Entity selected);
 // Half-transparent preview of an object about to be placed.

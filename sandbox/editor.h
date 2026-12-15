@@ -181,6 +181,7 @@ class Editor {
 public:
   ecs::Entity addHd2dVolume();
  private:
+  void drawLightInspector(bool ja, scene::Light& l, bool& done);
   void drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done);
   ecs::Entity carried_ = ecs::kNullEntity;
   glm::vec3 facing_{0.0f, 0.0f, -1.0f};  // the way the player last walked

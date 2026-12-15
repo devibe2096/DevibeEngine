@@ -59,6 +59,7 @@ std::optional<float> topOf(const Transform& t, const SceneObject& o, glm::vec2 x
       return std::nullopt;
     case PrefabShape::Billboard:
     case PrefabShape::Volume:
+    case PrefabShape::Light:
       break;
   }
   return std::nullopt;
@@ -74,6 +75,7 @@ render::MeshHandle SceneAssets::meshFor(PrefabShape shape) const {
     case PrefabShape::Sphere: return sphere;
     case PrefabShape::Cone: return cone;
     case PrefabShape::Volume: return cube;
+    case PrefabShape::Light: return sphere;
     case PrefabShape::Billboard: return meshes.billboardQuad;
   }
   return cube;
@@ -130,6 +132,7 @@ ecs::Entity spawnObject(ecs::Registry& registry, const SceneAssets& assets, cons
     registry.emplace<GroundShadow>(e, assets.shadow, 0.45f);
   }
   if (info.shape == PrefabShape::Volume) registry.emplace<PostVolume>(e);
+  if (info.shape == PrefabShape::Light) registry.emplace<Light>(e, defaultLight(lightTypeOf(data.kind)));
   applyObjectData(registry, e, data);
   return e;
 }
@@ -141,6 +144,10 @@ void applyObjectData(ecs::Registry& registry, ecs::Entity e, const ObjectData& d
   so.scale = glm::max(data.scale, glm::vec3{0.05f});
   so.color = data.color;
   if (auto* v = registry.tryGet<PostVolume>(e)) *v = data.volume;
+  if (auto* l = registry.tryGet<Light>(e)) {
+    *l = data.light;
+    l->type = lightTypeOf(data.kind);
+  }
 }
 
 ObjectData objectDataOf(ecs::Registry& registry, ecs::Entity e) {
@@ -152,6 +159,7 @@ ObjectData objectDataOf(ecs::Registry& registry, ecs::Entity e) {
   d.scale = so.scale;
   d.color = so.color;
   if (const auto* v = registry.tryGet<PostVolume>(e)) d.volume = *v;
+  if (const auto* l = registry.tryGet<Light>(e)) d.light = *l;
   return d;
 }
 
@@ -246,7 +254,7 @@ std::optional<PickResult> pickObject(ecs::Registry& registry, const Ray& ray, fl
       const glm::vec2 size = info.billboardSize * glm::vec2{o.scale.x, o.scale.y};
       hit = intersectBox(ray, billboardMatrix(t.position, size, cameraYawDeg, false),
                          {-0.5f, 0.0f, -0.08f}, {0.5f, 1.0f, 0.08f});
-    } else if (info.shape == PrefabShape::Volume) {
+    } else if (info.shape == PrefabShape::Volume || info.shape == PrefabShape::Light) {
       // only the small marker in the middle of the floor: clicks inside the box reach other things
       hit = intersectBox(ray, shapeModelMatrix(t.position, o.yawDeg, glm::vec3{kVolumeMarkerSize}),
                          {-0.5f, 0.0f, -0.5f}, {0.5f, 1.0f, 0.5f});
@@ -305,6 +313,41 @@ void renderVolumes(ecs::Registry& registry, render::Renderer& renderer, const Sc
         box.lit = true;
         renderer.submit(box);
       });
+}
+
+void renderLightMarkers(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,
+                        ecs::Entity highlighted, float time) {
+  registry.each<Transform, SceneObject, Light>([&](ecs::Entity e, const Transform& t, const SceneObject& o, const Light& l) {
+    const glm::vec4 c = glm::vec4(glm::min(l.color, glm::vec3{1.0f}), 1.0f);
+    render::DrawItem m;  // a small glowing ball (a box for the sun, a flat disc for the sky)
+    m.texture = assets.grid;
+    m.tint = e == highlighted ? highlightTint(c, time) : c;
+    const float s = kVolumeMarkerSize;
+    switch (l.type) {
+      case LightType::Directional: m.mesh = assets.cube; break;
+      case LightType::Sky: m.mesh = assets.cylinder; break;
+      default: m.mesh = assets.sphere; break;
+    }
+    m.model = shapeModelMatrix(t.position, o.yawDeg, l.type == LightType::Sky ? glm::vec3{s * 1.4f, s * 0.25f, s * 1.4f} : glm::vec3{s});
+    renderer.submit(m);
+    if (l.type == LightType::Directional || l.type == LightType::Spot) {
+      // a thin stick showing which way it shines
+      const glm::vec3 d = lightDirection(o.yawDeg, l.pitchDeg);
+      const glm::vec3 from = t.position + glm::vec3{0.0f, 0.5f * s, 0.0f};
+      const float len = 1.4f;
+      const glm::vec3 up = std::abs(d.y) > 0.99f ? glm::vec3{1, 0, 0} : glm::vec3{0, 1, 0};
+      const glm::vec3 x = glm::normalize(glm::cross(up, d)), y = glm::cross(d, x);
+      glm::mat4 mm{1.0f};
+      mm[0] = glm::vec4(x * 0.06f, 0.0f);
+      mm[1] = glm::vec4(d * len, 0.0f);   // the cube's 0..1 height runs along the direction
+      mm[2] = glm::vec4(y * 0.06f, 0.0f);
+      mm[3] = glm::vec4(from, 1.0f);
+      render::DrawItem stick = m;
+      stick.mesh = assets.cube;
+      stick.model = mm;
+      renderer.submit(stick);
+    }
+  });
 }
 
 void renderSelectionRing(ecs::Registry& registry, render::Renderer& renderer, const SceneAssets& assets,

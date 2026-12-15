@@ -16,6 +16,7 @@
 //   --no-splash         start without the splash screen
 //   --look-at X Z D     point the camera at (X, Z) from D meters away (screenshots)
 //   --play              start in play mode
+//   --lights-demo       put an evening sun, sky, a lamp and a spot light in the scene
 //   --hd2d              put an HD-2D post process volume in the scene (screenshots)
 //   --axes-back-test    self test: axis click, then middle click goes back (view and projection)
 //   --carry-demo        play mode: lift a block (F), walk, put it down on the grid
@@ -83,6 +84,7 @@ struct Options {
   bool carryDemo = false;
   bool hd2d = false;
   bool play = false;
+  bool lightsDemo = false;
   bool axesBackTest = false;
   bool lookAt = false;
   float lookAtX = 0, lookAtZ = 0, lookAtDistance = 11;
@@ -119,6 +121,7 @@ Options parseOptions(int argc, char** argv) {
     else if (!std::strcmp(a, "--carry-demo")) o.carryDemo = true;
     else if (!std::strcmp(a, "--hd2d")) o.hd2d = true;
     else if (!std::strcmp(a, "--play")) o.play = true;
+    else if (!std::strcmp(a, "--lights-demo")) o.lightsDemo = true;
     else if (!std::strcmp(a, "--axes-back-test")) o.axesBackTest = true;
     else if (!std::strcmp(a, "--look-at")) {  // --look-at X Z DISTANCE
       o.lookAt = true;
@@ -364,6 +367,34 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   }
   if (opt.demo) editor.setMode(app::Mode::Play);
   if (opt.inputPanel) editor.showInputSettings(true);
+  if (opt.lightsDemo) {
+    // an evening: low orange sun, dark blue sky, a lamp by the player and a blue spot on the blocks
+    using scene::PrefabKind;
+    auto put = [&](PrefabKind k, glm::vec3 p, auto&& edit) {
+      scene::ObjectData o = scene::makeDefaultObject(k, p);
+      edit(o.light, o);
+      return editor.spawnForTest(o);
+    };
+    put(PrefabKind::DirectionalLight, {0, 4, 0}, [](scene::Light& l, scene::ObjectData& o) {
+      l.color = {1.0f, 0.55f, 0.30f};
+      l.intensity = 0.7f;
+      l.pitchDeg = -20.0f;
+      o.yawDeg = 120.0f;
+    });
+    put(PrefabKind::SkyLight, {0, 4, 2}, [](scene::Light& l, scene::ObjectData&) {
+      l.color = {0.25f, 0.30f, 0.55f};
+      l.groundColor = {0.15f, 0.12f, 0.12f};
+    });
+    put(PrefabKind::PointLight, {1.5f, 1.2f, 1.0f}, [](scene::Light& l, scene::ObjectData&) {
+      l.intensity = 2.5f;
+      l.range = 5.0f;
+    });
+    put(PrefabKind::SpotLight, {-4.0f, 4.5f, -1.0f}, [](scene::Light& l, scene::ObjectData&) {
+      l.intensity = 3.0f;
+      l.pitchDeg = -90.0f;
+      l.outerDeg = 30.0f;
+    });
+  }
   if (opt.hd2d) {
     editor.addHd2dVolume();
     if (opt.play) editor.clearSelectionForShot();  // in edit mode keep it selected: its numbers show on the right

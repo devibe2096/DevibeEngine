@@ -5,6 +5,7 @@
 #include "devibe/core/build_log.h"
 #include "devibe/core/diff.h"
 #include "devibe/scene/carry.h"
+#include "devibe/scene/lights.h"
 #include "devibe/scene/post_volume.h"
 #include "devibe/scene/components.h"
 #include "devibe/scene/picking.h"
@@ -381,4 +382,63 @@ TEST_CASE(post_process_volumes) {
   CHECK(sceneFromJson(sceneToJson(scene), back, nullptr));
   CHECK(back.objects.size() == 1 && back.objects[0] == o);
   CHECK(!isSolidShape(prefabInfo(PrefabKind::PostVolume).shape));
+}
+
+TEST_CASE(placed_lights) {
+  using namespace devibe::scene;
+  devibe::ecs::Registry reg;
+  auto put = [&](PrefabKind k, glm::vec3 p, float yaw = 0.0f) {
+    ObjectData o = makeDefaultObject(k, p);
+    o.yawDeg = yaw;
+    const auto e = reg.create();
+    reg.emplace<Transform>(e, Transform{o.position});
+    SceneObject so;
+    so.kind = k;
+    so.yawDeg = yaw;
+    reg.emplace<SceneObject>(e, so);
+    reg.emplace<Light>(e, o.light);
+    return e;
+  };
+  // none placed: the built-in sun and sky
+  const devibe::render::SceneLights none = collectLights(reg, {0, 0, 0});
+  CHECK(none.sunColor == glm::vec3(1.0f) && none.skyColor == glm::vec3(1.0f) && none.locals.empty());
+
+  // a sun pointing straight down replaces the built-in one; the light comes from above
+  const auto sun = put(PrefabKind::DirectionalLight, {0, 4, 0});
+  reg.get<Light>(sun).pitchDeg = -90.0f;
+  reg.get<Light>(sun).color = glm::vec3(1.0f);
+  reg.get<Light>(sun).intensity = 0.5f;
+  auto lights = collectLights(reg, {0, 0, 0});
+  CHECK(std::abs(lights.sunDirection.y - 1.0f) < 1e-4f);
+  CHECK(std::abs(lights.sunColor.x - 0.5f) < 1e-4f);
+  // yaw 90 turns a level light toward +X
+  CHECK(std::abs(lightDirection(90.0f, 0.0f).x - 1.0f) < 1e-4f);
+
+  // a sky light replaces the built-in ambient
+  put(PrefabKind::SkyLight, {0, 4, 0});
+  lights = collectLights(reg, {0, 0, 0});
+  CHECK(lights.skyColor == defaultLight(LightType::Sky).color);
+
+  // point and spot lights: placed in the air, the nearest ones first, at most 16
+  CHECK(makeDefaultObject(PrefabKind::PointLight).position.y > 1.0f);
+  for (int i = 0; i < 20; ++i) put(PrefabKind::PointLight, {float(i) * 3.0f, 2, 0});
+  put(PrefabKind::SpotLight, {-1, 3, 0});
+  lights = collectLights(reg, {0, 0, 0});
+  CHECK(lights.locals.size() == devibe::render::kMaxLocalLights);
+  CHECK(lights.locals[0].position.x <= 0.0f);  // the spot or the first lamp, both next to the focus
+  bool spotKept = false;
+  for (const auto& l : lights.locals) spotKept |= l.spot;
+  CHECK(spotKept);
+  // none of them is something to stand on
+  CHECK(std::abs(surfaceHeightAt(reg, {0, 0})) < 1e-5f);
+
+  // saved and loaded with every number
+  SceneData scene;
+  ObjectData spot = makeDefaultObject(PrefabKind::SpotLight, {1, 3, 2});
+  spot.light.outerDeg = 44.0f;
+  spot.light.color = {0.2f, 0.4f, 0.6f};
+  scene.objects.push_back(spot);
+  SceneData back;
+  CHECK(sceneFromJson(sceneToJson(scene), back, nullptr));
+  CHECK(back.objects.size() == 1 && back.objects[0] == spot);
 }

@@ -57,6 +57,26 @@ enum class SurfaceMaterial : std::uint8_t {
   Grass,    // green top; soil sides with a ragged green edge along the top
 };
 
+// Lights for lit drawing. The defaults are the built-in sun and sky (what a scene without
+// placed lights gets).
+struct LocalLight {
+  glm::vec3 position{0.0f};
+  glm::vec3 color{1.0f};    // already times intensity
+  float range = 8.0f;
+  bool spot = false;
+  glm::vec3 direction{0.0f, -1.0f, 0.0f};
+  float cosInner = 0.9f, cosOuter = 0.8f;
+};
+inline constexpr std::size_t kMaxLocalLights = 16;
+
+struct SceneLights {
+  glm::vec3 sunDirection = glm::normalize(glm::vec3{0.45f, 0.85f, 0.30f});  // toward the sun
+  glm::vec3 sunColor{1.0f};
+  glm::vec3 skyColor{1.0f};     // ambient light from above
+  glm::vec3 groundColor{1.0f};  // ambient light from below
+  std::vector<LocalLight> locals;  // at most kMaxLocalLights are used
+};
+
 struct DrawItem {
   MeshHandle mesh;
   TextureHandle texture;
@@ -113,6 +133,8 @@ class Renderer {
   // Light, color, bloom, blur and vignette for this frame (see post_process.h). `eye` is the
   // camera position, used to measure how far things are for the depth-of-field blur.
   virtual void setPostProcess(const PostProcessSettings& settings, glm::vec3 eye) = 0;
+  // Lights for this frame (see SceneLights). The post process light settings multiply these.
+  virtual void setLights(const SceneLights& lights) = 0;
   // 2D on top of the 3D scene, in submit order. Data is copied.
   virtual void submitOverlay(const OverlayBatch& batch) = 0;
   virtual void endFrame() = 0;

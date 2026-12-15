@@ -17,6 +17,7 @@
 #include "os_open.h"
 #include "view_axes.h"
 #include "devibe/scene/carry.h"
+#include "devibe/scene/lights.h"
 #include "devibe/scene/post_volume.h"
 #include "devibe/version.h"
 
@@ -764,12 +765,14 @@ void Editor::render() {
   render::PostProcessSettings post = postPreview_ ? scene::evaluatePostVolumes(reg_, camera_.target) : render::PostProcessSettings{};
   if (post.autoFocus) post.focusDistance = glm::distance(eye, camera_.target);
   renderer_.setPostProcess(post, eye);
+  renderer_.setLights(scene::collectLights(reg_, camera_.target));
   const ecs::Entity highlight = mode_ == Mode::Edit ? selected_ : ecs::kNullEntity;
   scene::renderSceneSystem(reg_, renderer_, camera_, assets_.meshes);
   scene::renderShapesSystem(reg_, renderer_, assets_, highlight, time_);
   if (mode_ == Mode::Edit) {
     scene::renderSelectionRing(reg_, renderer_, assets_, selected_);
     scene::renderVolumes(reg_, renderer_, assets_, highlight, time_);
+    scene::renderLightMarkers(reg_, renderer_, assets_, highlight, time_);
     if (ghost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *ghost_);
   }
   if (mode_ == Mode::Play && carryGhost_) scene::renderGhost(renderer_, assets_, camera_.yawDeg, *carryGhost_);
@@ -969,6 +972,39 @@ ecs::Entity Editor::addHd2dVolume() {
   return selected_;
 }
 
+void Editor::drawLightInspector(bool ja, scene::Light& l, bool& done) {
+  using scene::LightType;
+  ImGui::Spacing();
+  ImGui::SeparatorText(T(ja, "ライト", "Light"));
+  ImGui::ColorEdit3(T(ja, "光の色", "Light color"), glm::value_ptr(l.color));
+  done |= ImGui::IsItemDeactivatedAfterEdit();
+  ImGui::SliderFloat(T(ja, "強さ", "Intensity"), &l.intensity, 0.0f, 8.0f, "%.2f");
+  done |= ImGui::IsItemDeactivatedAfterEdit();
+  if (l.type == LightType::Point || l.type == LightType::Spot) {
+    ImGui::SliderFloat(T(ja, "届く距離", "Range"), &l.range, 0.5f, 40.0f, "%.1f m");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+  }
+  if (l.type == LightType::Directional || l.type == LightType::Spot) {
+    ImGui::SliderFloat(T(ja, "下向きの角度", "Pitch"), &l.pitchDeg, -90.0f, 0.0f, "%.0f deg");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::TextDisabled("%s", T(ja, "横の向きは上の「向き」で変えます", "Turn it with Yaw above"));
+  }
+  if (l.type == LightType::Spot) {
+    ImGui::SliderFloat(T(ja, "明るい芯の角度", "Inner angle"), &l.innerDeg, 1.0f, 80.0f, "%.0f deg");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SliderFloat(T(ja, "光の広がり", "Outer angle"), &l.outerDeg, 1.0f, 85.0f, "%.0f deg");
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+  }
+  if (l.type == LightType::Sky) {
+    ImGui::ColorEdit3(T(ja, "地面からの照り返し", "Ground color"), glm::value_ptr(l.groundColor));
+    done |= ImGui::IsItemDeactivatedAfterEdit();
+  }
+  const char* note = l.type == LightType::Directional ? T(ja, "置くと、いつもの太陽の代わりになります", "Replaces the built-in sun")
+                   : l.type == LightType::Sky         ? T(ja, "置くと、いつもの空の明るさの代わりになります", "Replaces the built-in sky light")
+                                                      : T(ja, "近くの 16 個までが効きます", "Up to 16 nearby lights are used");
+  ImGui::TextDisabled("%s", note);
+}
+
 void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
   render::PostProcessSettings& s = v.settings;
   ImGui::PushItemWidth(-190);
@@ -1082,6 +1118,7 @@ void Editor::drawInspector(bool ja) {
     ImGui::ColorEdit4(T(ja, "色", "Color"), glm::value_ptr(so.color), ImGuiColorEditFlags_AlphaBar);
     done |= ImGui::IsItemDeactivatedAfterEdit();
     if (auto* v = reg_.tryGet<scene::PostVolume>(selected_)) drawVolumeInspector(ja, *v, done);
+    if (auto* l = reg_.tryGet<scene::Light>(selected_)) drawLightInspector(ja, *l, done);
     ImGui::PopItemWidth();
     if (done) commitEdit();
 

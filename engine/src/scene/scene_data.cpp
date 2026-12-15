@@ -52,6 +52,21 @@ json volumeToJson(const PostVolume& v) {
           {"vignette", s.vignette}};
 }
 
+json lightToJson(const Light& l) {
+  return {{"color", vec(l.color)}, {"intensity", l.intensity}, {"range", l.range}, {"pitch", l.pitchDeg},
+          {"innerAngle", l.innerDeg}, {"outerAngle", l.outerDeg}, {"groundColor", vec(l.groundColor)}};
+}
+
+void lightFromJson(const json& j, Light& l) {  // the type comes from the object's kind
+  readVec(j, "color", l.color);
+  readValue(j, "intensity", l.intensity);
+  readValue(j, "range", l.range);
+  readValue(j, "pitch", l.pitchDeg);
+  readValue(j, "innerAngle", l.innerDeg);
+  readValue(j, "outerAngle", l.outerDeg);
+  readVec(j, "groundColor", l.groundColor);
+}
+
 void volumeFromJson(const json& j, PostVolume& v) {
   render::PostProcessSettings& s = v.settings;
   readValue(j, "unbound", v.unbound);
@@ -98,6 +113,11 @@ ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position) {
   o.position = position;
   o.scale = info.defaultScale;
   o.color = info.defaultColor;
+  if (info.shape == PrefabShape::Light) {
+    o.light = defaultLight(lightTypeOf(kind));
+    if (kind == PrefabKind::PointLight || kind == PrefabKind::SpotLight) o.position.y += 2.5f;  // up in the air
+    if (kind == PrefabKind::DirectionalLight || kind == PrefabKind::SkyLight) o.position.y += 4.0f;
+  }
   return o;
 }
 
@@ -126,6 +146,7 @@ std::string sceneToJson(const SceneData& scene) {
               {"scale", vec(o.scale)},
               {"color", vec(o.color)}};
     if (prefabInfo(o.kind).shape == PrefabShape::Volume) item["volume"] = volumeToJson(o.volume);
+    if (prefabInfo(o.kind).shape == PrefabShape::Light) item["light"] = lightToJson(o.light);
     objects.push_back(std::move(item));
   }
   j["objects"] = std::move(objects);
@@ -184,6 +205,7 @@ bool sceneFromJson(const std::string& text, SceneData& out, std::string* error, 
         }
         readValue(o, "yaw", d.yawDeg);
         if (o.contains("volume") && o.at("volume").is_object()) volumeFromJson(o.at("volume"), d.volume);
+        if (o.contains("light") && o.at("light").is_object()) lightFromJson(o.at("light"), d.light);
         result.objects.push_back(d);
       }
     }

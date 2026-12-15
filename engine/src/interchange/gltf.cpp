@@ -216,6 +216,7 @@ scene::MeshData meshForShape(PrefabShape shape) {
   switch (shape) {
     case PrefabShape::Box:
     case PrefabShape::Volume: return scene::makeCubeMesh();
+    case PrefabShape::Light: return scene::makeSphereMesh();
     case PrefabShape::Ramp: return scene::makeRampMesh();
     case PrefabShape::Cylinder: return scene::makeCylinderMesh();
     case PrefabShape::Sphere: return scene::makeSphereMesh();
@@ -229,6 +230,7 @@ const char* shapeName(PrefabShape shape) {
   switch (shape) {
     case PrefabShape::Box: return "box";
     case PrefabShape::Volume: return "volume";
+    case PrefabShape::Light: return "light";
     case PrefabShape::Ramp: return "ramp";
     case PrefabShape::Cylinder: return "cylinder";
     case PrefabShape::Sphere: return "sphere";

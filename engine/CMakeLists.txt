@@ -21,6 +21,7 @@ add_library(devibe_core STATIC
   src/scene/scene_world.cpp
   src/scene/carry.cpp
   src/scene/post_volume.cpp
+  src/scene/lights.cpp
   src/render/post_process.cpp)
 target_include_directories(devibe_core PUBLIC include)
 target_link_libraries(devibe_core PUBLIC glm::glm PRIVATE stb nlohmann_json::nlohmann_json)
