@@ -600,6 +600,7 @@ const BreedingLab& previewFor(const Node& n) {
     id = n.id();
     revision = n.revision();
     applyNode(preview, n);
+    preview.step(1.0f);  // past the fade-in of a new generation, so the creatures show
   }
   return preview;
 }

@@ -279,10 +279,12 @@ void drawStatus(Ui ui, const BreedingLab& lab) {
 
 void BreedingLab::draw(nodes::CanvasPainter& painter, const glm::mat3& xf) const {
   const Ui ui{painter, xf};
-  // background: wider than the screen, because a wide window shows more to the sides
-  ui.rect({-2000.0f, -1200.0f, 5280.0f, 3120.0f}, kBg);
-  ui.vgrad({-2000.0f, 0.0f, 5280.0f, kScreen.y}, kBgTop, kBg, 36);
-  ui.rect({-2000.0f, 55.0f, 5280.0f, 1.0f}, withAlpha(kLine, 0.7f));
+  // background: in play wider than the screen (a wide window shows more to the sides);
+  // in the editor's 2D view only the screen itself, so the grid around it stays visible
+  const float side = painter.editorView ? 0.0f : 2000.0f;
+  if (!painter.editorView) ui.rect({-side, -1200.0f, kScreen.x + side * 2.0f, 3120.0f}, kBg);
+  ui.vgrad({-side, 0.0f, kScreen.x + side * 2.0f, kScreen.y}, kBgTop, kBg, 36);
+  ui.rect({-side, 55.0f, kScreen.x + side * 2.0f, 1.0f}, withAlpha(kLine, 0.7f));
   ui.text({20, 12}, "ブリードラボ", 24.0f, kText, true);
   ui.text({196, 17}, fmt("第 %d 世代", evo.generation), 17.0f, kColChild, true);
   ui.text({596, 21}, "試練", 13.0f, kSub, false, Align::Right, 64.0f);
