@@ -211,6 +211,50 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     print("OK: " + n->path() + "." + a[3] + " = " + valueText(have));
     return true;
   }
+  // State trees (statetree module): st = every tree, its active states and parameters;
+  // st event パス 名前 = send an event in play; expect state パス 状態名 = fails unless that state is active.
+  if (c == "st" || (c == "expect" && a.size() >= 4 && a[1] == "state")) {
+    if (!sandbox_modules::stateTreeAvailable()) return fail("statetree モジュールが入っていません");
+    if (c == "st" && a.size() >= 4 && a[1] == "event") {
+      nodes::Node* n = nodeAt(a[2]);
+      if (!n || !n->isA("StateTree")) return fail("ステートツリーではありません: " + a[2]);
+      if (!sandbox_modules::stateTreeSend(n->id(), a[3])) return fail("動いていないので送れません（プレイ中・自分で動くツリーだけ）");
+      print("イベントを送りました: " + a[3]);
+      return true;
+    }
+    if (c == "expect") {
+      nodes::Node* n = nodeAt(a[2]);
+      if (!n || !n->isA("StateTree")) return fail("ステートツリーではありません: " + a[2]);
+      sandbox_modules::StateTreeView v;
+      if (!sandbox_modules::stateTreeView(ed.tree_, n->id(), v) || !v.playing) return fail(n->path() + " は動いていません");
+      const std::string path = "/" + v.activeText + "/";
+      if (path.find("/" + a[3] + "/") == std::string::npos) return fail(n->path() + " の状態は " + v.activeText + "（期待 " + a[3] + "）");
+      print("OK: " + n->path() + " は " + v.activeText);
+      return true;
+    }
+    int count = 0;
+    for (nodes::Node* n : ed.tree_.all()) {
+      if (!n->isA("StateTree")) continue;
+      ++count;
+      sandbox_modules::StateTreeView v;
+      sandbox_modules::stateTreeView(ed.tree_, n->id(), v);
+      std::string line = n->path() + ": ";
+      if (v.playing) {
+        std::ostringstream t;
+        t << v.status << " / " << (v.activeText.empty() ? "（状態なし）" : v.activeText) << " / 切り替え " << v.transitions << " 回";
+        line += t.str();
+      } else {
+        line += "編集中";
+      }
+      print(line);
+      std::string params;
+      for (const auto& [name, value] : v.params) params += (params.empty() ? "" : ", ") + name + "=" + valueText(nodes::Value{value});
+      if (!params.empty()) print("  パラメーター: " + params);
+      for (const std::string& p : v.problems) print("  ! " + p);
+    }
+    if (count == 0) print("ステートツリーはありません");
+    return true;
+  }
   if (c == "modules") {
     std::string list;
     for (const std::string& m : sandbox_modules::enabledNames()) list += (list.empty() ? "" : ", ") + m;

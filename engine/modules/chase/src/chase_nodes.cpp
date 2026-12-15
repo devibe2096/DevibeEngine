@@ -116,17 +116,32 @@ void registerModule() {
   enemy.name = "ChaseEnemy2D";
   enemy.parent = "Node2D";
   enemy.labelJa = "追いかけっこの敵";
-  enemy.descriptionJa = "追う側。「まっすぐ追う」か「学習した AI」（tools/chase_rl で学習したポリシー JSON）";
+  enemy.descriptionJa = "追う側。「まっすぐ追う」「学習した AI」（tools/chase_rl で学習したポリシー JSON）か、"
+                        "「ステートツリー」（子の StateTree が ChaseTaskMove で動きを選ぶ）";
   enemy.module = "chase";
   enemy.properties = {rangeProp("radius", 16.0f, 2.0f, 200.0f, 0.5f, "半径（px）", "体"),
                       rangeProp("speed", 210.0f, 0.0f, 2000.0f, 1.0f, "速さ（px/秒）", "動き"),
                       rangeProp("accel", 1600.0f, 1.0f, 20000.0f, 10.0f, "加速（px/秒²）", "動き"),
-                      enumProp("brain", 0, {"まっすぐ追う", "学習した AI"}, "考え方", "動き"),
+                      enumProp("brain", 0, {"まっすぐ追う", "学習した AI", "ステートツリー"}, "考え方", "動き"),
                       prop("policy", std::string{"data/chase_policy.json"}, "ポリシー JSON（プロジェクトから）", "動き"),
-                      prop("color", glm::vec4{1.0f, 0.38f, 0.32f, 1.0f}, "色", "体")};
+                      prop("color", glm::vec4{1.0f, 0.38f, 0.32f, 1.0f}, "色", "体"),
+                      prop("state_tree", std::string{}, "ステートツリーのパス（空なら子の StateTree）", "動き")};
   enemy.properties[4].hint = nodes::Hint::File;
   enemy.properties[4].filter = ".json";
   db.registerClass(enemy);
+
+#if DEVIBE_MODULE_STATETREE
+  statetree::registerModule();
+  ClassInfo move;
+  move.name = "ChaseTaskMove";
+  move.parent = "StateTask";
+  move.labelJa = "タスク: 敵の動き";
+  move.descriptionJa = "ステートツリーで動く追いかけっこの敵の動き方。状態が動いている間これで動く（深い状態のものが優先）";
+  move.module = "chase";
+  move.properties = {enumProp("mode", 0, {"まっすぐ追う", "学習した AI", "うろつく", "止まる"}, "動き方", "敵の動き"),
+                     rangeProp("speed_scale", 1.0f, 0.0f, 1.0f, 0.05f, "速さの倍率（0〜1）", "敵の動き")};
+  db.registerClass(move);
+#endif
 
   CanvasItems& items = CanvasItems::instance();
   items.registerType("ChaseArena2D", CanvasItemType{
@@ -181,23 +196,64 @@ void ChaseRunner::start(nodes::SceneTree& tree, const std::string& projectDir) {
   botSkill_ = player->getFloat("bot_skill");
   bot_.reseed(12345);
 
-  usePolicy_ = false;
-  if (static_cast<EnemyBrain>(enemy->getInt("brain")) == EnemyBrain::Learned) {
+  usePolicy_ = policyLoaded_ = useTree_ = false;
+  mode_ = MoveMode::Direct;
+  speedScale_ = 1.0f;
+  rng_ = 777;
+  wanderLeft_ = 0.0f;
+  caughtEvent_ = false;
+  const auto brain = static_cast<EnemyBrain>(std::clamp(enemy->getInt("brain"), 0, 2));
+#if DEVIBE_MODULE_STATETREE
+  if (brain == EnemyBrain::StateTree) {
+    const Node* treeNode = nullptr;
+    const std::string wanted = enemy->getString("state_tree");
+    if (!wanted.empty()) {
+      treeNode = tree.findByPath(wanted);
+    } else {
+      for (const auto& c : enemy->children())
+        if (c->isA("StateTree")) { treeNode = c.get(); break; }
+    }
+    if (treeNode && tree_.build(tree, treeNode->id())) {
+      for (const std::string& p : tree_.problems()) std::printf("[Chase] ステートツリー %s: %s\n", tree_.treeName().c_str(), p.c_str());
+      useTree_ = true;
+      statetree::playRuntime().claim(treeNode->id(), &tree_);  // the editor's runtime leaves it to us
+    } else {
+      std::printf("[Chase] ステートツリーが見つからないので、まっすぐ追います（敵の子に StateTree を置くか state_tree にパスを）\n");
+    }
+  }
+#else
+  if (brain == EnemyBrain::StateTree) std::printf("[Chase] statetree モジュールが無いので、まっすぐ追います\n");
+#endif
+  if (brain == EnemyBrain::Learned || useTree_) {
     std::filesystem::path path = utf8Path(enemy->getString("policy"));
     if (path.is_relative() && !projectDir.empty()) path = utf8Path(projectDir) / path;
     std::string error;
     if (policy_.load(path, &error) && policy_.obsSize() == kObsSize && policy_.actionSize() == kActionSize) {
-      usePolicy_ = true;
-    } else {
+      policyLoaded_ = true;
+      usePolicy_ = brain == EnemyBrain::Learned;
+      if (usePolicy_) mode_ = MoveMode::Learned;
+    } else if (brain == EnemyBrain::Learned || !useTree_) {
       if (error.empty()) error = "観測の数が合いません（学習し直しが要ります）";
       std::printf("[Chase] 学習した AI を使えないので、まっすぐ追います: %s\n", error.c_str());
     }
   }
   active_ = true;
   resetRound();
+#if DEVIBE_MODULE_STATETREE
+  if (useTree_) {
+    tree_.start(treeParams());  // with the real distance and sight, so the first states fit
+  }
+#endif
 }
 
 void ChaseRunner::stop() {
+#if DEVIBE_MODULE_STATETREE
+  if (useTree_) {
+    statetree::playRuntime().claim(tree_.treeNode(), nullptr);
+    tree_.stop();
+  }
+#endif
+  useTree_ = false;
   active_ = false;
   arena_ = player_ = enemy_ = nodes::kNoNode;
   catches_ = 0;
@@ -215,10 +271,85 @@ void ChaseRunner::resetRound() {
 }
 
 glm::vec2 ChaseRunner::decideEnemy() {
-  if (!usePolicy_) return directChase(state_);
-  const Observation obs = buildObservation(state_);
-  const std::vector<float> a = policy_.forward(obs.data());
-  return {a[0], a[1]};
+  glm::vec2 a{0.0f};
+  switch (mode_) {
+    case MoveMode::Direct: a = directChase(state_); break;
+    case MoveMode::Learned:
+      if (policyLoaded_) {
+        const Observation obs = buildObservation(state_);
+        const std::vector<float> out = policy_.forward(obs.data());
+        a = {out[0], out[1]};
+      } else {
+        a = directChase(state_);  // no policy: the safe fallback, like the "学習した AI" brain
+      }
+      break;
+    case MoveMode::Wander: a = wander(); break;
+    case MoveMode::Stop: break;
+  }
+  return a * speedScale_;
+}
+
+// Walks one way for a while, turns when a wall is near or the time is up (deterministic per round).
+glm::vec2 ChaseRunner::wander() {
+  auto rnd = [&] {
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return static_cast<float>(rng_ & 0xFFFFFF) / static_cast<float>(0x1000000);
+  };
+  const Agent& me = state_.chaser;
+  wanderLeft_ -= kPhysicsDt * static_cast<float>(kDecisionEvery);
+  const float lookAhead = me.radius + 50.0f;
+  if (wanderLeft_ <= 0.0f || castRay(state_.field, me.pos, wanderDir_, lookAhead) < lookAhead) {
+    // try a few random ways and keep the first that is free (else the freest one)
+    float best = -1.0f;
+    for (int i = 0; i < 8; ++i) {
+      const float ang = rnd() * 6.2831853f;
+      const glm::vec2 d{std::cos(ang), std::sin(ang)};
+      const float free = castRay(state_.field, me.pos, d, 200.0f);
+      if (free > best) {
+        best = free;
+        wanderDir_ = d;
+      }
+      if (free >= 200.0f) break;
+    }
+    wanderLeft_ = 0.8f + rnd() * 1.4f;
+  }
+  return wanderDir_;
+}
+
+std::map<std::string, float> ChaseRunner::treeParams() const {
+  return {{"distance", glm::distance(state_.runner.pos, state_.chaser.pos)},
+          {"has_los", lineOfSight(state_.field, state_.chaser.pos, state_.runner.pos) ? 1.0f : 0.0f},
+          {"player_speed", glm::length(state_.runner.vel)},
+          {"catches", static_cast<float>(catches_)}};
+}
+
+void ChaseRunner::tickTree([[maybe_unused]] nodes::SceneTree& tree) {
+#if DEVIBE_MODULE_STATETREE
+  if (!useTree_) return;
+  for (const auto& [k, v] : treeParams()) tree_.setParam(k, v);
+  if (caughtEvent_) tree_.sendEvent("caught");
+  caughtEvent_ = false;
+  tree_.tick(kPhysicsDt * static_cast<float>(kDecisionEvery));
+  for (const std::string& line : tree_.takeLog()) std::printf("[StateTree] %s: %s\n", tree_.treeName().c_str(), line.c_str());
+  // the deepest active ChaseTaskMove decides the move; none = stand still
+  mode_ = MoveMode::Stop;
+  speedScale_ = 1.0f;
+  for (int t : tree_.activeTasks()) {
+    const statetree::TaskInfo& info = tree_.tasks()[static_cast<std::size_t>(t)];
+    if (info.type != "ChaseTaskMove") continue;
+    if (const Node* n = tree.find(info.node)) {
+      mode_ = static_cast<MoveMode>(std::clamp(n->getInt("mode"), 0, 3));
+      speedScale_ = std::clamp(n->getFloat("speed_scale"), 0.0f, 1.0f);
+    }
+    break;
+  }
+  if (Node* n = tree.find(tree_.treeNode())) {
+    const std::string text = tree_.activePathText();
+    if (n->getString("active_state") != text) n->set("active_state", text);
+  }
+#endif
 }
 
 std::vector<std::string> ChaseRunner::step(nodes::SceneTree& tree, float dt, glm::vec2 playerAxis) {
@@ -236,6 +367,7 @@ std::vector<std::string> ChaseRunner::step(nodes::SceneTree& tree, float dt, glm
     clock_ -= kPhysicsDt;
     if (tick_ % kDecisionEvery == 0) {  // the same rhythm as training: decide, then 2 physics steps
       if (tick_ > 0) state_.prevAction = action_;
+      if (useTree_) tickTree(tree);
       action_ = decideEnemy();
     }
     const glm::vec2 runnerDir = control_ == PlayerControl::Bot
@@ -247,6 +379,7 @@ std::vector<std::string> ChaseRunner::step(nodes::SceneTree& tree, float dt, glm
       ++catches_;
       arena->set("caught_count", catches_);
       events.push_back("caught " + std::to_string(catches_) + " (" + std::to_string(state_.time).substr(0, 4) + " s)");
+      caughtEvent_ = true;  // the state tree hears it at the next decision
       resetRound();
     }
   }

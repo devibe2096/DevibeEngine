@@ -1,0 +1,278 @@
+{
+  "format": "devibe-scene",
+  "version": 1,
+  "nodes": {
+    "format": "devibe-nodes",
+    "version": 1,
+    "root": {
+      "id": 1,
+      "name": "Scene",
+      "type": "Node2D",
+      "children": [
+        {
+          "id": 2,
+          "name": "Arena",
+          "type": "ChaseArena2D",
+          "children": [
+            {
+              "id": 3,
+              "name": "Wall1",
+              "type": "ChaseWall2D",
+              "props": {
+                "position": [
+                  340.0,
+                  220.0
+                ],
+                "size": [
+                  120.0,
+                  120.0
+                ]
+              }
+            },
+            {
+              "id": 4,
+              "name": "Wall2",
+              "type": "ChaseWall2D",
+              "props": {
+                "position": [
+                  940.0,
+                  220.0
+                ],
+                "size": [
+                  120.0,
+                  120.0
+                ]
+              }
+            },
+            {
+              "id": 5,
+              "name": "Wall3",
+              "type": "ChaseWall2D",
+              "props": {
+                "position": [
+                  340.0,
+                  500.0
+                ],
+                "size": [
+                  120.0,
+                  120.0
+                ]
+              }
+            },
+            {
+              "id": 6,
+              "name": "Wall4",
+              "type": "ChaseWall2D",
+              "props": {
+                "position": [
+                  940.0,
+                  500.0
+                ],
+                "size": [
+                  120.0,
+                  120.0
+                ]
+              }
+            },
+            {
+              "id": 7,
+              "name": "Player",
+              "type": "ChasePlayer2D",
+              "props": {
+                "position": [
+                  160.0,
+                  360.0
+                ]
+              }
+            },
+            {
+              "id": 8,
+              "name": "Enemy",
+              "type": "ChaseEnemy2D",
+              "props": {
+                "position": [
+                  1120.0,
+                  360.0
+                ],
+                "brain": 2
+              },
+              "children": [
+                {
+                  "id": 25,
+                  "name": "Brain",
+                  "type": "StateTree",
+                  "props": {
+                    "parameters": "distance = 9999\nhas_los = false\nplayer_speed = 0\ncatches = 0"
+                  },
+                  "children": [
+                    {
+                      "id": 21,
+                      "name": "Alive",
+                      "type": "State",
+                      "props": {
+                        "description": "捕まえたら Rest へ（子のどれが動いていても効く）"
+                      },
+                      "children": [
+                        {
+                          "id": 16,
+                          "name": "Hunt",
+                          "type": "State",
+                          "props": {
+                            "enter_if": "has_los || distance < 300"
+                          },
+                          "children": [
+                            {
+                              "id": 11,
+                              "name": "Learned",
+                              "type": "State",
+                              "props": {
+                                "enter_if": "distance < 260"
+                              },
+                              "children": [
+                                {
+                                  "id": 9,
+                                  "name": "Move",
+                                  "type": "ChaseTaskMove",
+                                  "props": {
+                                    "mode": 1
+                                  }
+                                },
+                                {
+                                  "id": 10,
+                                  "name": "ToStraight",
+                                  "type": "StateTransition",
+                                  "props": {
+                                    "target_state": "Straight",
+                                    "when": "distance > 320"
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": 14,
+                              "name": "Straight",
+                              "type": "State",
+                              "children": [
+                                {
+                                  "id": 12,
+                                  "name": "Move",
+                                  "type": "ChaseTaskMove"
+                                },
+                                {
+                                  "id": 13,
+                                  "name": "ToLearned",
+                                  "type": "StateTransition",
+                                  "props": {
+                                    "target_state": "Learned",
+                                    "when": "distance < 260"
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": 15,
+                              "name": "Lost",
+                              "type": "StateTransition",
+                              "props": {
+                                "target_state": "Wander",
+                                "when": "!has_los && distance > 420 && time > 1"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": 19,
+                          "name": "Wander",
+                          "type": "State",
+                          "children": [
+                            {
+                              "id": 17,
+                              "name": "Move",
+                              "type": "ChaseTaskMove",
+                              "props": {
+                                "mode": 2,
+                                "speed_scale": 0.6
+                              }
+                            },
+                            {
+                              "id": 18,
+                              "name": "Found",
+                              "type": "StateTransition",
+                              "props": {
+                                "target_state": "Hunt",
+                                "when": "has_los || distance < 300"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": 20,
+                          "name": "Caught",
+                          "type": "StateTransition",
+                          "props": {
+                            "target_state": "Rest",
+                            "priority": 1,
+                            "trigger": 4,
+                            "event": "caught"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": 24,
+                      "name": "Rest",
+                      "type": "State",
+                      "props": {
+                        "selection": 2
+                      },
+                      "children": [
+                        {
+                          "id": 22,
+                          "name": "Stand",
+                          "type": "ChaseTaskMove",
+                          "props": {
+                            "mode": 3,
+                            "duration": 1.0
+                          }
+                        },
+                        {
+                          "id": 23,
+                          "name": "Again",
+                          "type": "StateTransition",
+                          "props": {
+                            "target_state": "Alive",
+                            "trigger": 1
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "objects": [],
+  "settings": {
+    "camera": {
+      "distance": 11.0,
+      "followSharpness": 8.0,
+      "fov": 40.0,
+      "orthoHeight": 12.0,
+      "orthographic": false,
+      "pitch": 50.0,
+      "yaw": 45.0
+    },
+    "editor": {
+      "gridSize": 0.5,
+      "gridSnap": true
+    },
+    "player": {
+      "runMultiplier": 1.8,
+      "speed": 5.0
+    }
+  }
+}
