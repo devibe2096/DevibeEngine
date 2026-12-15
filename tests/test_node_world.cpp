@@ -49,6 +49,31 @@ TEST_CASE(volume_numbers_survive) {
   CHECK(d && std::abs(d->volume.settings.bloomIntensity - 0.77f) < 1e-5f);
 }
 
+TEST_CASE(sun_shadow_properties) {
+  // the sun's shadow settings are properties of its node, in both directions
+  scene::registerWorldNodeClasses();
+  nodes::SceneTree tree;
+  ObjectData sun = obj(PrefabKind::DirectionalLight, {0, 4, 0});
+  nodes::Node* n = scene::addObjectNode(tree, nullptr, sun);
+  CHECK(n && !n->getBool("shadow_enabled"));
+  CHECK(nodes::ClassDB::instance().property("DirectionalLight3D", "shadow_enabled") != nullptr);
+  CHECK(nodes::ClassDB::instance().property("OmniLight3D", "shadow_enabled") == nullptr);  // only the sun, for now
+  n->set("shadow_enabled", true);
+  n->set("shadow_strength", 0.5f);
+  n->set("shadow_distance", 12.0f);
+  n->set("shadow_softness", 2.0f);
+  const auto d = scene::objectOfNode(*n);
+  CHECK(d && d->light.castShadows);
+  CHECK(d && std::abs(d->light.shadowStrength - 0.5f) < 1e-5f && std::abs(d->light.shadowDistance - 12.0f) < 1e-5f &&
+        std::abs(d->light.shadowSoftness - 2.0f) < 1e-5f);
+  ObjectData changed = *d;
+  changed.light.castShadows = false;
+  changed.light.shadowDistance = 20.0f;
+  scene::writeObjectToNode(*n, changed);
+  CHECK(!n->getBool("shadow_enabled"));
+  CHECK_NEAR(n->getFloat("shadow_distance"), 20.0f, 1e-4);
+}
+
 TEST_CASE(old_files_and_one_player) {
   nodes::SceneTree tree;
   scene::treeFromObjects(tree, {obj(PrefabKind::Cube, {1, 0, 0}), obj(PrefabKind::Tree, {2, 0, 0})});

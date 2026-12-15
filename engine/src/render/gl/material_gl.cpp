@@ -183,6 +183,28 @@ std::string outputsOf(const MaterialProgram& p) {
 
 }  // namespace
 
+const char* const kSunShadowGlsl = R"(
+uniform sampler2DShadow uShadowMap;
+uniform mat4 uShadowMatrix;  // world -> the shadow map (x, y and depth in 0..1)
+uniform vec4 uShadowParams;  // strength (0: no shadows), one texel (1 / size), softness in texels, meters per texel
+// How much of the sun's light arrives at p: 1 in the light, 1 - strength inside a shadow.
+// n: the surface normal; the spot is pushed a little along it, so a surface does not shade itself.
+float sunShadow(vec3 p, vec3 n) {
+  if (uShadowParams.x <= 0.0) return 1.0;
+  vec3 c = (uShadowMatrix * vec4(p + n * (uShadowParams.w * 1.5), 1.0)).xyz;
+  if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
+  float r = uShadowParams.y * max(uShadowParams.z, 0.05);
+  float z = c.z - 0.0004;
+  float lit = 0.0;
+  for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) lit += texture(uShadowMap, vec3(c.xy + vec2(float(x), float(y)) * r, z));
+  lit /= 9.0;
+  vec2 e = abs(c.xy * 2.0 - 1.0);
+  lit = mix(lit, 1.0, smoothstep(0.8, 1.0, max(e.x, e.y)));  // shadows fade out toward the edge of their area
+  return 1.0 - uShadowParams.x * (1.0 - lit);
+}
+)";
+
 std::string materialSceneFragment(const MaterialProgram& p) {
   std::string s = R"(#version 330 core
 in vec2 vUV;
@@ -208,6 +230,7 @@ uniform int uShowUnlit;   // 1: no lights at all, base color + emissive as they 
 out vec4 oColor;
 )";
   s += uniformsOf(p);
+  s += kSunShadowGlsl;
   s += kHelpers;
   s += vectorHelpers();
   s += R"(
@@ -261,7 +284,7 @@ void main() {
   } else {
     float rough = clamp(roughness, 0.04, 1.0);
     // the sun: as strong as in the engine's simple lit drawing (0.42 of its color, straight on)
-    color += shade(baseColor, metallic, specular, rough, N, V, uSunDir, uSun * (0.42 * kPi));
+    color += shade(baseColor, metallic, specular, rough, N, V, uSunDir, uSun * (0.42 * kPi)) * sunShadow(vWorldPos, N);
     for (int i = 0; i < uLightCount; ++i) {
       vec3 toLight = uLightPos[i] - vWorldPos;
       float d = length(toLight);

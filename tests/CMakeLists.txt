@@ -160,6 +160,17 @@ if(DEVIBE_MODULE_MATERIAL AND DEVIBE_MODULE_2D)
   set_tests_properties(sandbox_material PROPERTIES LABELS "gpu" TIMEOUT 120)
 endif()
 
+# Shadows of the sun and the lens / film / ambient occlusion settings of a post process volume
+# (docs/rendering.md), measured in the picture of the game: the ground behind a box is as bright as
+# open ground until the sun casts shadows, then darker (less so with a faint shadow); the corner by
+# the box gets darker with ambient occlusion while open ground does not; a picture that is too
+# bright is cut off at white without a tonemapper and rolls off below white with ACES; chromatic
+# aberration and film grain draw; save / open keeps the sun's and the volume's settings.
+add_test(NAME sandbox_rendering
+         COMMAND DevibeSandbox --fresh-project RenderTest --new --run
+"add MeshInstance3D Scene Box; set Scene/Box position 0 0 2; add DirectionalLight3D Scene Sun; set Scene/Sun rotation_degrees -50 0 0; play; frames 3; expect brighter 0.3 0 0.75 2.3 0 0.75 -0.03; edit; set Scene/Sun shadow_enabled true; play; frames 3; expect brighter 2.3 0 0.75 0.3 0 0.75 0.12; edit; set Scene/Sun shadow_strength 0.2; play; frames 3; expect brighter 2.3 0 0.75 0.3 0 0.75 0.02; expect brighter 0.3 0 0.75 2.3 0 0.75 -0.09; edit; set Scene/Sun shadow_strength 0.85; add PostProcessVolume3D Scene Look; post Scene/Look unbound true; play; frames 3; expect brighter 0 0 2.62 -2 0 2.62 -0.04; edit; post Scene/Look ambientOcclusion.intensity 1; play; frames 3; expect brighter -2 0 2.62 0 0 2.62 0.1; expect brighter 2.3 0 0.75 0.3 0 0.75 0.12; edit; post Scene/Look ambientOcclusion.intensity 0; post Scene/Look color.exposure 1.5; play; frames 3; expect shade 2.3 0 0.75 0.99 1.0; edit; post Scene/Look lens.tonemapper aces; play; frames 3; expect shade 2.3 0 0.75 0.85 0.975; edit; post Scene/Look lens.chromaticAberration 1; post Scene/Look lens.filmGrain 1; play; frames 3; expect shade 2.3 0 0.75 0.8 1.0; edit; save scenes/render.scene.json; new; open scenes/render.scene.json; expect prop Scene/Sun shadow_enabled true; expect prop Scene/Sun shadow_strength 0.85; play; frames 3; expect shade 2.3 0 0.75 0.8 0.98; expect brighter 2.3 0 0.75 0.3 0 0.75 0.05")
+set_tests_properties(sandbox_rendering PROPERTIES LABELS "gpu" TIMEOUT 120)
+
 # Cutscenes (sequencer module): a door lifted by keys, a camera cut, a fade, a trigger that starts an
 # effect. While editing: a moment is shown in the scene, saving keeps the scene as placed, "auto key"
 # turns a change into a key, undo takes it back, a renamed node keeps its track. In play: the

@@ -72,6 +72,8 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `effect 名前` / `particles …` / `expect particles …` | パーティクル（[particles.md](particles.md)） |
 | `seq …` / `expect seq …` / `expect fade …` / `expect view …` | シーケンサー（[sequencer.md](sequencer.md)） |
 | `material …` / `expect material …` | マテリアル（[materials.md](materials.md)） |
+| `post パス 設定 値…` | 見た目の箱（PostProcessVolume3D）の設定を変える（`post Scene/Look lens.tonemapper aces`。[rendering.md](rendering.md)） |
+| `shade X Y Z` / `expect shade X Y Z 最小 最大` / `expect brighter X1 Y1 Z1 X2 Y2 Z2 [差]` | 絵の、その場所が映っている所の明るさ（0 黒 〜 1 白）を見る / 範囲内か / 1 つめが 2 つめより明るいか（影・陰・明るさのテスト用。パネルなしの絵で測る） |
 | `log [N]` | `logs\devibe.log` の最後の N 行 |
 | `restart` | 最新のコードでビルドして開き直す（エディターの中だけ） |
 | `quit` | 終わる（ウィンドウなしのときだけ。エディターはコマンドでは閉じない） |

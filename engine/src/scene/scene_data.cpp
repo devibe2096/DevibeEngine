@@ -1,5 +1,6 @@
 #include "devibe/scene/scene_data.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -49,12 +50,17 @@ json volumeToJson(const PostVolume& v) {
           {"bloom", {{"intensity", s.bloomIntensity}, {"threshold", s.bloomThreshold}, {"radius", s.bloomRadius}}},
           {"depthOfField", {{"amount", s.dofAmount}, {"autoFocus", s.autoFocus}, {"focusDistance", s.focusDistance},
                             {"focusRange", s.focusRange}, {"tiltShift", s.tiltShift}}},
-          {"vignette", s.vignette}};
+          {"vignette", s.vignette},
+          {"lens", {{"tonemapper", s.tonemapper == 1 ? "aces" : "none"}, {"chromaticAberration", s.chromaticAberration},
+                    {"filmGrain", s.filmGrain}}},
+          {"ambientOcclusion", {{"intensity", s.aoIntensity}, {"radius", s.aoRadius}}}};
 }
 
 json lightToJson(const Light& l) {
   return {{"color", vec(l.color)}, {"intensity", l.intensity}, {"range", l.range}, {"pitch", l.pitchDeg},
-          {"innerAngle", l.innerDeg}, {"outerAngle", l.outerDeg}, {"groundColor", vec(l.groundColor)}};
+          {"innerAngle", l.innerDeg}, {"outerAngle", l.outerDeg}, {"groundColor", vec(l.groundColor)},
+          {"shadows", l.castShadows}, {"shadowStrength", l.shadowStrength}, {"shadowDistance", l.shadowDistance},
+          {"shadowSoftness", l.shadowSoftness}};
 }
 
 void lightFromJson(const json& j, Light& l) {  // the type comes from the object's kind
@@ -65,6 +71,10 @@ void lightFromJson(const json& j, Light& l) {  // the type comes from the object
   readValue(j, "innerAngle", l.innerDeg);
   readValue(j, "outerAngle", l.outerDeg);
   readVec(j, "groundColor", l.groundColor);
+  readValue(j, "shadows", l.castShadows);
+  readValue(j, "shadowStrength", l.shadowStrength);
+  readValue(j, "shadowDistance", l.shadowDistance);
+  readValue(j, "shadowSoftness", l.shadowSoftness);
 }
 
 void volumeFromJson(const json& j, PostVolume& v) {
@@ -102,9 +112,80 @@ void volumeFromJson(const json& j, PostVolume& v) {
     readValue(d, "focusRange", s.focusRange);
     readValue(d, "tiltShift", s.tiltShift);
   }
+  if (j.contains("lens")) {
+    const json& l = j.at("lens");
+    if (l.contains("tonemapper") && l.at("tonemapper").is_string()) s.tonemapper = l.at("tonemapper").get<std::string>() == "aces" ? 1 : 0;
+    readValue(l, "chromaticAberration", s.chromaticAberration);
+    readValue(l, "filmGrain", s.filmGrain);
+  }
+  if (j.contains("ambientOcclusion")) {
+    const json& a = j.at("ambientOcclusion");
+    readValue(a, "intensity", s.aoIntensity);
+    readValue(a, "radius", s.aoRadius);
+  }
+}
+
+// "bloom.intensity light.sunColor ..." : every setting of a volume by its place in the JSON.
+void volumeKeys(const json& j, const std::string& prefix, std::string& out) {
+  for (auto it = j.begin(); it != j.end(); ++it) {
+    if (it.value().is_object()) volumeKeys(it.value(), prefix + it.key() + ".", out);
+    else out += (out.empty() ? "" : " ") + prefix + it.key();
+  }
 }
 
 }  // namespace
+
+bool setVolumeValue(PostVolume& v, const std::string& key, const std::vector<std::string>& values, std::string* error) {
+  auto fail = [&](const std::string& why) {
+    if (error) *error = why;
+    return false;
+  };
+  json j = volumeToJson(v);
+  auto unknown = [&] {
+    std::string keys;
+    volumeKeys(j, "", keys);
+    return fail("その設定はありません: " + key + "（ある設定: " + keys + "）");
+  };
+  json* at = &j;
+  for (std::size_t from = 0;;) {
+    const std::size_t dot = key.find('.', from);
+    const std::string part = key.substr(from, dot == std::string::npos ? std::string::npos : dot - from);
+    if (!at->is_object() || !at->contains(part)) return unknown();
+    at = &(*at)[part];
+    if (dot == std::string::npos) break;
+    from = dot + 1;
+  }
+  if (at->is_object()) return unknown();
+  auto number = [](const std::string& s, float& out) {
+    char* end = nullptr;
+    out = std::strtof(s.c_str(), &end);
+    return end && end != s.c_str() && *end == '\0';
+  };
+  if (values.empty()) return fail("値がありません: " + key);
+  if (at->is_boolean()) {
+    *at = values[0] == "true" || values[0] == "on" || values[0] == "1";
+  } else if (at->is_string()) {
+    *at = values[0];
+  } else if (at->is_array()) {
+    if (values.size() != at->size()) return fail(key + " は数字 " + std::to_string(at->size()) + " つです");
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      float f = 0.0f;
+      if (!number(values[i], f)) return fail("数字ではありません: " + values[i]);
+      (*at)[i] = f;
+    }
+  } else {
+    float f = 0.0f;
+    if (!number(values[0], f)) return fail("数字ではありません: " + values[0]);
+    if (at->is_number_integer()) *at = static_cast<int>(f);
+    else *at = f;
+  }
+  try {
+    volumeFromJson(j, v);
+  } catch (const json::exception&) {
+    return fail("その値は入れられません: " + key);
+  }
+  return true;
+}
 
 ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position) {
   const PrefabInfo& info = prefabInfo(kind);

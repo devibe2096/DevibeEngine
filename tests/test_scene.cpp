@@ -442,3 +442,72 @@ TEST_CASE(placed_lights) {
   CHECK(sceneFromJson(sceneToJson(scene), back, nullptr));
   CHECK(back.objects.size() == 1 && back.objects[0] == spot);
 }
+
+TEST_CASE(sun_shadows_and_lens_settings) {
+  using namespace devibe::scene;
+  using devibe::render::PostProcessSettings;
+  // the sun casts shadows only when asked; the shadows follow what the camera looks at
+  devibe::ecs::Registry reg;
+  ObjectData sun = makeDefaultObject(PrefabKind::DirectionalLight, {0, 4, 0});
+  CHECK(!sun.light.castShadows);
+  const auto e = reg.create();
+  reg.emplace<Transform>(e, Transform{sun.position});
+  SceneObject so;
+  so.kind = sun.kind;
+  reg.emplace<SceneObject>(e, so);
+  reg.emplace<Light>(e, sun.light);
+  CHECK(!collectLights(reg, {3, 0, 2}).sunShadows);
+  CHECK(!devibe::render::SceneLights{}.sunShadows);  // the built-in sun: none
+  reg.get<Light>(e).castShadows = true;
+  reg.get<Light>(e).shadowStrength = 0.6f;
+  reg.get<Light>(e).shadowDistance = 18.0f;
+  const devibe::render::SceneLights lights = collectLights(reg, {3, 0, 2});
+  CHECK(lights.sunShadows && std::abs(lights.shadowStrength - 0.6f) < 1e-5f && std::abs(lights.shadowDistance - 18.0f) < 1e-5f);
+  CHECK(lights.shadowFocus == glm::vec3(3, 0, 2));
+
+  // saved in scene files
+  sun.light.castShadows = true;
+  sun.light.shadowSoftness = 2.5f;
+  SceneData scene, back;
+  scene.objects.push_back(sun);
+  CHECK(sceneFromJson(sceneToJson(scene), back, nullptr));
+  CHECK(back.objects.size() == 1 && back.objects[0] == sun);
+
+  // tonemapper, chromatic aberration, film grain and ambient occlusion: each needs the extra passes,
+  // blends between volumes and is saved; the defaults change nothing
+  PostProcessSettings s;
+  for (int i = 0; i < 4; ++i) {
+    PostProcessSettings one;
+    if (i == 0) one.tonemapper = 1;
+    if (i == 1) one.chromaticAberration = 0.5f;
+    if (i == 2) one.filmGrain = 0.5f;
+    if (i == 3) one.aoIntensity = 0.5f;
+    CHECK(devibe::render::needsPostPasses(one));
+  }
+  s.tonemapper = 1;
+  s.chromaticAberration = 0.8f;
+  s.filmGrain = 0.4f;
+  s.aoIntensity = 1.0f;
+  s.aoRadius = 1.2f;
+  const PostProcessSettings half = devibe::render::lerp(PostProcessSettings{}, s, 0.5f);
+  CHECK(std::abs(half.chromaticAberration - 0.4f) < 1e-5f && std::abs(half.aoIntensity - 0.5f) < 1e-5f && std::abs(half.aoRadius - 0.9f) < 1e-5f);
+  CHECK(half.tonemapper == 1 && devibe::render::lerp(PostProcessSettings{}, s, 0.25f).tonemapper == 0);
+  PostVolume v;
+  v.settings = s;
+  PostVolume read;
+  CHECK(volumeFromJsonText(volumeToJsonText(v), read) && read == v);
+
+  // one setting by its name (the console's "post" command)
+  PostVolume c;
+  std::string why;
+  CHECK(setVolumeValue(c, "lens.tonemapper", {"aces"}, &why) && c.settings.tonemapper == 1);
+  CHECK(setVolumeValue(c, "ambientOcclusion.intensity", {"0.75"}, &why) && std::abs(c.settings.aoIntensity - 0.75f) < 1e-5f);
+  CHECK(setVolumeValue(c, "unbound", {"true"}, &why) && c.unbound);
+  CHECK(setVolumeValue(c, "priority", {"4"}, &why) && c.priority == 4);
+  CHECK(setVolumeValue(c, "light.sunColor", {"1", "0.5", "0.25"}, &why) && std::abs(c.settings.sunColor.y - 0.5f) < 1e-5f);
+  CHECK(!setVolumeValue(c, "lens.nothing", {"1"}, &why) && why.find("lens.filmGrain") != std::string::npos);  // says what there is
+  CHECK(!setVolumeValue(c, "bloom.intensity", {"much"}, &why));
+  CHECK(!setVolumeValue(c, "light.sunColor", {"1"}, &why));
+  CHECK(!setVolumeValue(c, "bloom", {"1"}, &why));
+  CHECK(c.settings.bloomIntensity == PostProcessSettings{}.bloomIntensity);  // a refused value changes nothing
+}

@@ -70,6 +70,11 @@ render::SceneLights collectLights(ecs::Registry& registry, glm::vec3 focus) {
         }
         out.sunColor += c;
         out.sunDirection = -lightDirection(o.yawDeg, l.pitchDeg);  // toward the light
+        out.sunShadows = l.castShadows;
+        out.shadowStrength = l.shadowStrength;
+        out.shadowDistance = l.shadowDistance;
+        out.shadowSoftness = l.shadowSoftness;
+        out.shadowFocus = focus;
         break;
       case LightType::Sky:
         if (!haveSky) {

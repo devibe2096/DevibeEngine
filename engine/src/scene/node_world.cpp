@@ -102,8 +102,16 @@ void registerWorldNodeClasses() {
   sun.name = "DirectionalLight3D";
   sun.parent = "Light3D";
   sun.labelJa = "太陽の光";
-  sun.descriptionJa = "一方向から平行に来る光。向きは回転（X で下向き、Y で方角）";
+  sun.descriptionJa = "一方向から平行に来る光。向きは回転（X で下向き、Y で方角）。「影を落とす」で形の影が出る";
   sun.module = "scene3d";
+  sun.properties = {prop("shadow_enabled", false, "影を落とす", "影"),
+                    rangeProp("shadow_strength", 0.85f, 0.0f, 1.0f, 0.01f, "影の濃さ", "影"),
+                    rangeProp("shadow_distance", 30.0f, 4.0f, 120.0f, 0.5f, "影の届く範囲（m）", "影"),
+                    rangeProp("shadow_softness", 1.0f, 0.0f, 4.0f, 0.05f, "影のふちのやわらかさ", "影")};
+  sun.properties[0].noteJa = "オンで、形（ブロック・球など）とマテリアルを付けた物が、地面やほかの物に影を落とす";
+  sun.properties[2].noteJa = "カメラが見ている所から、この距離まで影を描く。狭いほど影がくっきりする";
+  for (std::size_t i = 1; i < sun.properties.size(); ++i)
+    sun.properties[i].enabledIf = [](const Node& n) { return n.getBool("shadow_enabled"); };
   db.registerClass(sun);
 
   ClassInfo omni;
@@ -194,6 +202,12 @@ std::optional<ObjectData> objectOfNode(const Node& n) {
       d.light.outerDeg = n.getFloat("spot_outer_degrees");
     }
     if (*kind == PrefabKind::SkyLight) d.light.groundColor = glm::vec3(n.getColor("ground_color"));
+    if (*kind == PrefabKind::DirectionalLight) {
+      d.light.castShadows = n.getBool("shadow_enabled");
+      d.light.shadowStrength = n.getFloat("shadow_strength");
+      d.light.shadowDistance = n.getFloat("shadow_distance");
+      d.light.shadowSoftness = n.getFloat("shadow_softness");
+    }
   }
   if (*kind == PrefabKind::PostVolume && !n.payload.empty()) volumeFromJsonText(n.payload, d.volume);
   return d;
@@ -217,6 +231,12 @@ void writeObjectToNode(Node& n, const ObjectData& d) {
       n.set("spot_outer_degrees", d.light.outerDeg);
     }
     if (d.kind == PrefabKind::SkyLight) n.set("ground_color", glm::vec4(d.light.groundColor, 1.0f));
+    if (d.kind == PrefabKind::DirectionalLight) {
+      n.set("shadow_enabled", d.light.castShadows);
+      n.set("shadow_strength", d.light.shadowStrength);
+      n.set("shadow_distance", d.light.shadowDistance);
+      n.set("shadow_softness", d.light.shadowSoftness);
+    }
   }
   if (d.kind == PrefabKind::PostVolume) n.payload = volumeToJsonText(d.volume);
 }

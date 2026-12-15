@@ -33,6 +33,10 @@ ObjectData makeDefaultObject(PrefabKind kind, glm::vec3 position = glm::vec3{0.0
 // A post process volume's numbers as JSON text and back (kept with its node in the node tree).
 std::string volumeToJsonText(const PostVolume& v);
 bool volumeFromJsonText(const std::string& text, PostVolume& v);
+// One setting of a volume by its place in that JSON ("bloom.intensity", "lens.tonemapper",
+// "light.sunColor" with three numbers ...). False and *error (Japanese, for people) when there is
+// no such setting or the value does not fit. Used by the console.
+bool setVolumeValue(PostVolume& v, const std::string& key, const std::vector<std::string>& values, std::string* error = nullptr);
 
 struct SceneSettings {
   // camera

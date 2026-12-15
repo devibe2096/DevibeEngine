@@ -35,14 +35,23 @@ struct PostProcessSettings {
 
   float vignette = 0.0f;  // darker corners
 
+  // lens and film (like Unreal's Tonemapper, Chromatic Aberration and Film Grain)
+  int tonemapper = 0;                // 0: none (anything brighter than white is cut off), 1: ACES filmic (bright parts roll off softly)
+  float chromaticAberration = 0.0f;  // colors come apart toward the edges of the picture (0 off .. 1 strong)
+  float filmGrain = 0.0f;            // fine noise that changes like film (0 off .. 1 strong)
+
+  // ambient occlusion: corners and gaps between things get darker (screen space)
+  float aoIntensity = 0.0f;  // 0 off .. 1 strong (up to 2)
+  float aoRadius = 0.6f;     // meters around a spot that can darken it
+
   bool operator==(const PostProcessSettings&) const = default;
 };
 
 // Blend from a to b (t = 0 gives a, 1 gives b).
 PostProcessSettings lerp(const PostProcessSettings& a, const PostProcessSettings& b, float t);
 
-// True when the settings change the picture after drawing (bloom, blur, color or vignette),
-// so the renderer needs its extra passes. Light alone does not need them.
+// True when the settings change the picture after drawing (bloom, blur, color, vignette, lens,
+// film or ambient occlusion), so the renderer needs its extra passes. Light alone does not need them.
 bool needsPostPasses(const PostProcessSettings& s);
 
 // A starting point for a "HD-2D"-like look: soft glow, a sharp band around the player with the

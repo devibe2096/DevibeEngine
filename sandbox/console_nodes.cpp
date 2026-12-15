@@ -12,11 +12,13 @@
 //   rename パス 新しい名前         rename a node (sequences that move it follow)
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <sstream>
 
 #include "console.h"
+#include "devibe/platform/window.h"
 #include "devibe/nodes/transform.h"
 #include "devibe/nodes/canvas_items.h"
 #include "editor.h"
@@ -495,6 +497,71 @@ bool Console::runNodeCommand(const std::vector<std::string>& a, bool& handled) {
     where << eye.x << " " << eye.y << " " << eye.z;
     if (glm::distance(eye, want) > radius) return fail("カメラは " + where.str() + " にあります（期待 " + a[2] + " " + a[3] + " " + a[4] + " から " + a[5] + " 以内）");
     print("OK: カメラは " + where.str());
+    return true;
+  }
+  // ---- the picture (docs/rendering.md): post / shade / expect shade / expect brighter
+  // post パス 設定 値...: one setting of a post process volume ("lens.tonemapper aces", "bloom.intensity 0.5")
+  if (c == "post") {
+    if (a.size() < 4) return fail("使い方: post パス 設定 値...（例: post PostVolume lens.tonemapper aces）");
+    nodes::Node* n = nodeAt(a[1]);
+    if (!n || n->type() != "PostProcessVolume3D") return fail("見た目の箱（PostProcessVolume3D）ではありません: " + a[1]);
+    scene::PostVolume v;
+    if (!n->payload.empty()) scene::volumeFromJsonText(n->payload, v);
+    std::string why;
+    if (!scene::setVolumeValue(v, a[2], std::vector<std::string>(a.begin() + 3, a.end()), &why)) return fail(why);
+    n->payload = scene::volumeToJsonText(v);
+    finish();
+    print(n->path() + " の " + a[2] + " を変えました");
+    return true;
+  }
+  const bool shade = c == "shade" && a.size() >= 4;
+  const bool expectShade = c == "expect" && a.size() >= 7 && a[1] == "shade";
+  const bool expectBrighter = c == "expect" && a.size() >= 8 && a[1] == "brighter";
+  if (shade || expectShade || expectBrighter) {
+    // how bright the scene's picture is (0 black .. 1 white) where a point of the world shows; without the panels
+    int w = 0, h = 0;
+    const std::vector<std::uint8_t> picture = ed.grabScene(w, h);
+    if (picture.empty()) return fail("絵を読めませんでした");
+    auto number = [&](std::size_t i) { return std::strtof(a[i].c_str(), nullptr); };
+    auto brightness = [&](std::size_t first, float& out, glm::vec3& rgb) {
+      bool front = false;
+      const glm::vec2 at = ed.projectToScreen({number(first), number(first + 1), number(first + 2)}, &front);
+      const platform::Input& in = ed.window_.input();
+      const int x = static_cast<int>(at.x * static_cast<float>(w) / std::max(1.0f, in.windowWidth()));
+      const int y = static_cast<int>(at.y * static_cast<float>(h) / std::max(1.0f, in.windowHeight()));
+      if (!front || x < 2 || y < 2 || x >= w - 2 || y >= h - 2) return false;
+      glm::vec3 sum{0.0f};
+      for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+          const std::uint8_t* p = &picture[(static_cast<std::size_t>(y + dy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x + dx)) * 4];
+          sum += glm::vec3{p[0], p[1], p[2]};
+        }
+      rgb = sum / (25.0f * 255.0f);
+      out = glm::dot(rgb, glm::vec3{0.2126f, 0.7152f, 0.0722f});
+      return true;
+    };
+    auto text = [](float v) {
+      char buf[32];
+      std::snprintf(buf, sizeof buf, "%.3f", static_cast<double>(v));
+      return std::string(buf);
+    };
+    float first = 0.0f, second = 0.0f;
+    glm::vec3 rgb{0.0f}, rgb2{0.0f};
+    if (!brightness(shade ? 1 : 2, first, rgb)) return fail("その場所は画面に映っていません");
+    if (shade) {
+      print("明るさ " + text(first) + "（赤 " + text(rgb.r) + " 緑 " + text(rgb.g) + " 青 " + text(rgb.b) + "）");
+      return true;
+    }
+    if (expectShade) {
+      const float lo = number(5), hi = number(6);
+      if (first < lo || first > hi) return fail("明るさは " + text(first) + "（期待 " + a[5] + " 〜 " + a[6] + "）");
+      print("OK: 明るさは " + text(first));
+      return true;
+    }
+    if (!brightness(5, second, rgb2)) return fail("2 つめの場所は画面に映っていません");
+    const float need = a.size() >= 9 ? number(8) : 0.05f;
+    if (first - second < need) return fail("明るさは " + text(first) + " と " + text(second) + "（差は " + text(need) + " 以上のはず）");
+    print("OK: 明るさは " + text(first) + " と " + text(second) + "（差 " + text(first - second) + "）");
     return true;
   }
   handled = false;

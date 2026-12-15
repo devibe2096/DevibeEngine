@@ -23,6 +23,11 @@ PostProcessSettings lerp(const PostProcessSettings& a, const PostProcessSettings
   r.focusRange = m(a.focusRange, b.focusRange);
   r.tiltShift = m(a.tiltShift, b.tiltShift);
   r.vignette = m(a.vignette, b.vignette);
+  r.tonemapper = t < 0.5f ? a.tonemapper : b.tonemapper;
+  r.chromaticAberration = m(a.chromaticAberration, b.chromaticAberration);
+  r.filmGrain = m(a.filmGrain, b.filmGrain);
+  r.aoIntensity = m(a.aoIntensity, b.aoIntensity);
+  r.aoRadius = m(a.aoRadius, b.aoRadius);
   return r;
 }
 
@@ -30,7 +35,8 @@ bool needsPostPasses(const PostProcessSettings& s) {
   const PostProcessSettings n;
   return s.exposure != n.exposure || s.contrast != n.contrast || s.saturation != n.saturation ||
          s.temperature != n.temperature || s.colorFilter != n.colorFilter || s.bloomIntensity > 0.0f ||
-         s.dofAmount > 0.0f || s.tiltShift > 0.0f || s.vignette > 0.0f;
+         s.dofAmount > 0.0f || s.tiltShift > 0.0f || s.vignette > 0.0f || s.tonemapper != 0 || s.chromaticAberration > 0.0f ||
+         s.filmGrain > 0.0f || s.aoIntensity > 0.0f;
 }
 
 PostProcessSettings hd2dPreset() {

@@ -138,6 +138,9 @@ constexpr const char* kHelp =
     "  seq play シーケンス [時間] / seq stop [シーケンス]   再生（プレイ中はゲームで、編集中はプレビュー）/ 止める\n"
     "  seq autokey on|off / seq look on|off / seq loop on|off / seq camera [名前]   自動キー / カメラカットの絵で見る / くり返す / 今の視点でカメラを作る\n"
     "  expect seq シーケンス playing|stopped|time 最小 最大|tracks N|keys ノード プロパティ N / expect fade 最小 最大 / expect view X Y Z 距離   （テスト用）\n"
+    "  post パス 設定 値...       見た目の箱の設定を変える（例: post PostVolume lens.tonemapper aces / post PostVolume bloom.intensity 0.5）\n"
+    "  shade X Y Z                絵の、その場所が映っている所の明るさ（0 黒 〜 1 白。パネルなしの絵で測る）\n"
+    "  expect shade X Y Z 最小 最大 / expect brighter X1 Y1 Z1 X2 Y2 Z2 [差]   明るさが範囲内か / 1 つめが 2 つめより明るいか（テスト用）\n"
     "  clear                      この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 

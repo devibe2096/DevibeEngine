@@ -316,6 +316,9 @@ class Editor {
   bool addAfterSave_ = false;
   bool thumbnailWanted_ = false;
   void captureThumbnail();
+  // The scene's picture as it is now, drawn again without the panels (RGBA, rows top to bottom).
+  // For checks from the console ("shade", "expect brighter").
+  std::vector<std::uint8_t> grabScene(int& width, int& height);
   void openNow(const std::filesystem::path& path, bool play);
   // Fast Scene and FileSystem panels, docked as tabs with the outliner and the content browser
   std::unique_ptr<FastScenePanel> fast_;

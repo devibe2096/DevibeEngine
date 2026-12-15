@@ -78,6 +78,15 @@ struct SceneLights {
   glm::vec3 skyColor{1.0f};     // ambient light from above
   glm::vec3 groundColor{1.0f};  // ambient light from below
   std::vector<LocalLight> locals;  // at most kMaxLocalLights are used
+
+  // Shadows of the sun (a shadow map, like Unreal's Directional Light with Cast Shadows). Off by
+  // default: nothing extra is drawn. Solid lit things and things with a solid material cast them;
+  // the ground, lit things, paper sprites and things with a material receive them.
+  bool sunShadows = false;
+  float shadowStrength = 0.85f;  // 0 no shadow .. 1 no sun light at all inside a shadow
+  float shadowDistance = 30.0f;  // meters around shadowFocus that get shadows (smaller: sharper shadows)
+  float shadowSoftness = 1.0f;   // how soft the edge is (0 hard .. 4 very soft)
+  glm::vec3 shadowFocus{0.0f};   // the middle of the area with shadows (what the camera looks at)
 };
 
 struct DrawItem {

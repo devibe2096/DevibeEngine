@@ -23,6 +23,11 @@ struct Light {
   float innerDeg = 20.0f;      // spot: full brightness inside this angle from the middle
   float outerDeg = 35.0f;      // spot: dark outside this angle
   glm::vec3 groundColor{0.55f, 0.50f, 0.45f};  // sky: light coming up from the ground
+  // directional: shadows of the sun (see render::SceneLights)
+  bool castShadows = false;
+  float shadowStrength = 0.85f;
+  float shadowDistance = 30.0f;
+  float shadowSoftness = 1.0f;
 
   bool operator==(const Light&) const = default;
 };

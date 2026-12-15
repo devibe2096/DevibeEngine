@@ -23,4 +23,11 @@ std::string materialCanvasFragment(const MaterialProgram& program);
 inline constexpr int kMaxMaterialTextures = 8;
 inline constexpr int kMaxMaterialParams = 32;
 
+// The sun's shadow map: its texture unit in every shader that draws scene items (after the
+// material's textures and the item's own), and the GLSL both the built-in scene shader and the
+// materials' shaders use: the uniforms uShadowMap, uShadowMatrix, uShadowParams and
+// float sunShadow(vec3 position, vec3 normal) = how much of the sun's light arrives (1 in the light).
+inline constexpr int kShadowTextureUnit = 9;
+extern const char* const kSunShadowGlsl;
+
 }  // namespace devibe::render

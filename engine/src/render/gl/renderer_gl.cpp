@@ -2,11 +2,13 @@
 
 #include <array>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include "devibe/platform/window.h"
@@ -69,7 +71,10 @@ uniform vec3 uLightColor[kMaxLights];
 uniform vec3 uLightDir[kMaxLights];
 uniform vec4 uLightParams[kMaxLights];  // range, cos inner, cos outer, spot (1) or point (0)
 out vec4 oColor;
+)";
 
+// (between the two parts comes kSunShadowGlsl: the sun's shadow map)
+constexpr const char* kFragmentBody = R"(
 // Point and spot lights at this spot. n = surface normal, or zero for paper sprites (lit from any side).
 vec3 localLights(vec3 p, vec3 n) {
   vec3 sum = vec3(0.0);
@@ -130,12 +135,14 @@ void main() {
             : (an.x >= an.z ? vWorldPos.zy : vWorldPos.xy);
     c = (uMaterial == 0 ? texture(uTexture, uv) : vec4(blockSurface(uMaterial), 1.0)) * uTint;
     float sun = max(dot(n, uSunDir), 0.0);
+    if (sun > 0.0) sun *= sunShadow(vWorldPos, n);
     vec3 ambient = mix(uGround, uSky, 0.5 + 0.5 * n.y) * (0.50 + 0.10 * n.y);
     c.rgb *= ambient + 0.42 * sun * uSun + localLights(vWorldPos, n);
   } else {
     c = texture(uTexture, vUV) * uTint;
-    // paper sprites take the scene's light color too (lit evenly, from any side)
-    c.rgb *= 0.58 * mix(uGround, uSky, 0.75) + 0.42 * uSun + localLights(vWorldPos, vec3(0.0));
+    // paper sprites and the ground take the scene's light color too (lit evenly, from any side),
+    // and stand in the shadows of solid things
+    c.rgb *= 0.58 * mix(uGround, uSky, 0.75) + 0.42 * uSun * sunShadow(vWorldPos, vec3(0.0, 1.0, 0.0)) + localLights(vWorldPos, vec3(0.0));
   }
   if (c.a < uAlphaCutoff) discard;
   // gentle distance haze so the far ground fades into the sky
@@ -192,8 +199,12 @@ GLuint compileShader(GLenum type, const char* source, std::string* errorOut = nu
 // The uniforms every shader that draws scene items has (the built-in one and each material's).
 struct SceneUniforms {
   GLint viewProjection = -1, model = -1, uvScale = -1, tint = -1, fogColor = -1, sun = -1, sunDir = -1, sky = -1, ground = -1,
-        lightCount = -1, lightPos = -1, lightColor = -1, lightDir = -1, lightParams = -1;
+        lightCount = -1, lightPos = -1, lightColor = -1, lightDir = -1, lightParams = -1, shadowMap = -1, shadowMatrix = -1,
+        shadowParams = -1;
   void find(GLuint program) {
+    shadowMap = GetUniformLocation(program, "uShadowMap");
+    shadowMatrix = GetUniformLocation(program, "uShadowMatrix");
+    shadowParams = GetUniformLocation(program, "uShadowParams");
     viewProjection = GetUniformLocation(program, "uViewProjection");
     model = GetUniformLocation(program, "uModel");
     uvScale = GetUniformLocation(program, "uUVScale");
@@ -285,9 +296,20 @@ uniform float uFocusDistance, uFocusRange, uDofAmount, uTiltShift;
 uniform float uBloomIntensity;
 uniform float uExposure, uContrast, uSaturation, uTemperature, uVignette;
 uniform vec3 uFilter;
+uniform sampler2D uAO;       // how open each spot is (1 open .. 0 closed in), half size
+uniform float uAOIntensity;
+uniform int uTonemapper;     // 0 none, 1 ACES filmic
+uniform float uChromatic, uGrain, uTime;
 out vec4 oColor;
 void main() {
   vec3 c = texture(uScene, vUV).rgb;
+  if (uChromatic > 0.0) {
+    // a lens bends each color a little differently: red and blue come apart toward the edges
+    vec2 fromMiddle = vUV - 0.5;
+    vec2 shift = fromMiddle * dot(fromMiddle, fromMiddle) * 0.05 * uChromatic;
+    c.r = texture(uScene, vUV - shift).r;
+    c.b = texture(uScene, vUV + shift).b;
+  }
 
   // depth of field: how far is this pixel from the camera, and how far from the focus
   float d = texture(uDepth, vUV).r;
@@ -298,18 +320,83 @@ void main() {
   float blur = clamp(max(coc * uDofAmount, tilt), 0.0, 1.0);
   c = mix(c, texture(uBlurred, vUV).rgb, blur);
 
+  // ambient occlusion: corners and gaps are darker (less so where the picture is out of focus)
+  if (uAOIntensity > 0.0) c *= max(1.0 - uAOIntensity * (1.0 - texture(uAO, vUV).r) * (1.0 - 0.6 * blur), 0.0);
+
   c += texture(uBloom, vUV).rgb * uBloomIntensity;
 
   // color
   c *= exp2(uExposure);
   c *= vec3(1.0 + 0.12 * uTemperature, 1.0 + 0.02 * uTemperature, 1.0 - 0.14 * uTemperature);
   c *= uFilter;
+  if (uTonemapper == 1) {
+    // ACES filmic curve (Narkowicz' fit), on linear light: very bright parts roll off softly
+    // toward white instead of being cut off
+    vec3 x = pow(max(c, vec3(0.0)), vec3(2.2)) * 0.6;
+    x = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    c = pow(x, vec3(1.0 / 2.2));
+  }
   c = (c - 0.5) * uContrast + 0.5;
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(luma), c, uSaturation);
   float v = length(vUV - 0.5) * 1.4142;
   c *= 1.0 - uVignette * smoothstep(0.35, 1.0, v);
+  if (uGrain > 0.0) {
+    // film grain: fine noise that changes 24 times a second
+    vec2 g = gl_FragCoord.xy + mod(floor(uTime * 24.0), 64.0) * vec2(37.0, 17.0);
+    c += (fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.12 * uGrain;
+  }
   oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+)";
+
+// Ambient occlusion from the depth picture alone (half size): for each pixel, eight spots around
+// it on the open side of its surface; the more of them are behind something, the darker.
+constexpr const char* kAmbientOcclusionSource = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uDepth;
+uniform mat4 uInvViewProjection;
+uniform mat4 uViewProjection;
+uniform vec3 uEye;
+uniform float uRadius;
+out vec4 oColor;
+vec3 worldAt(vec2 uv) {
+  float d = textureLod(uDepth, uv, 0.0).r;
+  vec4 w = uInvViewProjection * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+  return w.xyz / w.w;
+}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+  vec3 p = worldAt(vUV);
+  vec3 n = normalize(cross(dFdx(p), dFdy(p)));  // the surface's normal, from how the position changes across the screen
+  if (textureLod(uDepth, vUV, 0.0).r >= 1.0) {
+    oColor = vec4(1.0);  // the sky
+    return;
+  }
+  if (dot(n, uEye - p) < 0.0) n = -n;
+  float dp = distance(p, uEye);
+  // the directions are turned differently in each pixel of a 4x4 block (the blur afterwards evens it out)
+  vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
+  vec3 turn = normalize(vec3(hash(cell), hash(cell + 7.3), hash(cell + 13.1)) * 2.0 - 1.0 + 1e-4);
+  const vec3 kDirs[8] = vec3[](
+      vec3(0.53, 0.12, 0.31), vec3(-0.28, 0.44, 0.19), vec3(0.11, -0.52, 0.47), vec3(-0.61, -0.21, 0.33),
+      vec3(0.24, 0.69, -0.37), vec3(-0.15, -0.34, -0.71), vec3(0.78, -0.31, -0.22), vec3(-0.42, 0.57, -0.63));
+  float closed = 0.0;
+  for (int i = 0; i < 8; ++i) {
+    vec3 dir = reflect(kDirs[i], turn);
+    if (dot(dir, n) < 0.0) dir = -dir;
+    vec3 s = p + n * 0.03 + dir * uRadius;
+    vec4 clip = uViewProjection * vec4(s, 1.0);
+    if (clip.w <= 0.0) continue;
+    vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
+    if (textureLod(uDepth, uv, 0.0).r >= 1.0) continue;
+    float dq = distance(worldAt(uv), uEye);  // what the camera sees in that direction
+    float ds = distance(s, uEye);
+    float nearby = smoothstep(0.0, 1.0, uRadius / max(abs(dp - dq), 1e-4));  // far-away things do not count
+    closed += (dq < ds - 0.03 ? 1.0 : 0.0) * nearby;
+  }
+  oColor = vec4(vec3(1.0 - closed / 8.0), 1.0);
 }
 )";
 
@@ -338,7 +425,9 @@ class OpenGLRenderer final : public Renderer {
     for (GLMaterial& m : materials_) releaseMaterial(m);
     for (Preview& p : previews_) releasePreview(p);
     releaseTargets();
-    for (GLuint p : {downsampleProgram_, blurProgram_, compositeProgram_})
+    if (shadowFbo_) DeleteFramebuffers(1, &shadowFbo_);
+    if (shadowTex_) DeleteTextures(1, &shadowTex_);
+    for (GLuint p : {downsampleProgram_, blurProgram_, compositeProgram_, aoProgram_})
       if (p) DeleteProgram(p);
     if (fullscreenVao_) DeleteVertexArrays(1, &fullscreenVao_);
   }
@@ -353,8 +442,9 @@ class OpenGLRenderer final : public Renderer {
     std::printf("[Render] OpenGL %s / %s\n", reinterpret_cast<const char*>(GetString(kVersion)),
                 reinterpret_cast<const char*>(GetString(kRendererString)));
 
+    const std::string fragment = std::string(kFragmentSource) + kSunShadowGlsl + kFragmentBody;
     const GLuint vs = compileShader(kVertexShader, kVertexSource);
-    const GLuint fs = compileShader(kFragmentShader, kFragmentSource);
+    const GLuint fs = compileShader(kFragmentShader, fragment.c_str());
     if (!vs || !fs) return false;
     program_ = CreateProgram();
     AttachShader(program_, vs);
@@ -376,16 +466,19 @@ class OpenGLRenderer final : public Renderer {
     uMaterial_ = GetUniformLocation(program_, "uMaterial");
     UseProgram(program_);
     Uniform1i(GetUniformLocation(program_, "uTexture"), 0);
+    Uniform1i(base_.shadowMap, kShadowTextureUnit);  // (never the unit of a plain texture: the two kinds must not share one)
 
     downsampleProgram_ = linkProgram(kFullscreenVertexSource, kDownsampleSource);
     blurProgram_ = linkProgram(kFullscreenVertexSource, kBlurSource);
     compositeProgram_ = linkProgram(kFullscreenVertexSource, kCompositeSource);
-    if (!downsampleProgram_ || !blurProgram_ || !compositeProgram_) return false;
+    aoProgram_ = linkProgram(kFullscreenVertexSource, kAmbientOcclusionSource);
+    if (!downsampleProgram_ || !blurProgram_ || !compositeProgram_ || !aoProgram_) return false;
     UseProgram(compositeProgram_);
     Uniform1i(GetUniformLocation(compositeProgram_, "uScene"), 0);
     Uniform1i(GetUniformLocation(compositeProgram_, "uBlurred"), 1);
     Uniform1i(GetUniformLocation(compositeProgram_, "uBloom"), 2);
     Uniform1i(GetUniformLocation(compositeProgram_, "uDepth"), 3);
+    Uniform1i(GetUniformLocation(compositeProgram_, "uAO"), 4);
     GenVertexArrays(1, &fullscreenVao_);
 
     overlayProgram_ = linkProgram(kOverlayVertexSource, kOverlayFragmentSource);
@@ -536,6 +629,7 @@ class OpenGLRenderer final : public Renderer {
       Uniform1i(GetUniformLocation(made, ("uTex" + std::to_string(i)).c_str()), static_cast<GLint>(i));
     }
     Uniform1i(GetUniformLocation(made, "uItemTex"), kMaxMaterialTextures);  // the drawn thing's own picture
+    Uniform1i(m.u.shadowMap, kShadowTextureUnit);
     currentProgram_ = made;
     return true;
   }
@@ -858,6 +952,99 @@ class OpenGLRenderer final : public Renderer {
       Uniform3fv(u.lightDir, static_cast<GLsizei>(n), glm::value_ptr(ldir[0]));
       Uniform4fv(u.lightParams, static_cast<GLsizei>(n), glm::value_ptr(prm[0]));
     }
+    // the sun's shadows: only while the frame's own picture is drawn, after its shadow map was made
+    const bool shadows = shadowActive_ && lights_.sunShadows;
+    const float shadow[4] = {shadows ? std::clamp(lights_.shadowStrength, 0.0f, 1.0f) : 0.0f, 1.0f / static_cast<float>(kShadowMapSize),
+                             std::clamp(lights_.shadowSoftness, 0.0f, 8.0f), shadowTexelMeters_};
+    Uniform4fv(u.shadowParams, 1, shadow);
+    UniformMatrix4fv(u.shadowMatrix, 1, kFalse, glm::value_ptr(shadowMatrix_));
+  }
+
+  // ---- the sun's shadows: a picture of how far the sun's light gets (a shadow map), made before the frame is drawn
+  static constexpr int kShadowMapSize = 2048;
+
+  bool ensureShadowMap() {
+    if (shadowFbo_) return shadowOk_;
+    GenTextures(1, &shadowTex_);
+    BindTexture(kTexture2D, shadowTex_);
+    TexImage2D(kTexture2D, 0, static_cast<GLint>(kDepthComponent24), kShadowMapSize, kShadowMapSize, 0, kDepthComponent, kUnsignedInt, nullptr);
+    // with the comparison on, the graphics card answers "lit or not" and blends the four nearest answers
+    TexParameteri(kTexture2D, kTextureMinFilter, static_cast<GLint>(kLinear));
+    TexParameteri(kTexture2D, kTextureMagFilter, static_cast<GLint>(kLinear));
+    TexParameteri(kTexture2D, kTextureWrapS, static_cast<GLint>(kClampToEdge));
+    TexParameteri(kTexture2D, kTextureWrapT, static_cast<GLint>(kClampToEdge));
+    TexParameteri(kTexture2D, kTextureCompareMode, static_cast<GLint>(kCompareRefToTexture));
+    TexParameteri(kTexture2D, kTextureCompareFunc, static_cast<GLint>(kLequal));
+    GenFramebuffers(1, &shadowFbo_);
+    BindFramebuffer(kFramebuffer, shadowFbo_);
+    FramebufferTexture2D(kFramebuffer, kDepthAttachment, kTexture2D, shadowTex_, 0);
+    DrawBuffer(kNone);  // depth only
+    ReadBuffer(kNone);
+    shadowOk_ = CheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
+    BindFramebuffer(kFramebuffer, 0);
+    if (!shadowOk_) std::fprintf(stderr, "[Render] the shadow map is not available; drawing without shadows\n");
+    return shadowOk_;
+  }
+
+  // Solid things that are lit cast shadows; paper sprites, the ground and see-through things do not.
+  bool castsShadow(const DrawItem& item) {
+    if (const GLMaterial* m = materialOf(item.graph)) return m->source.blend == MatBlend::Opaque || m->source.blend == MatBlend::Masked;
+    return item.lit && item.blend == BlendMode::Cutout;
+  }
+
+  // Draws the frame's shadow casters as the sun sees them. Afterwards shadowActive_ says whether
+  // the frame has shadows. The casters are drawn with their own shaders (only the depth is kept),
+  // so a material that cuts holes (Masked) casts a shadow with the same holes.
+  void drawShadowMap() {
+    shadowActive_ = false;
+    if (!lights_.sunShadows || lights_.shadowStrength <= 0.0f) return;
+    if (std::none_of(items_.begin(), items_.end(), [this](const DrawItem& i) { return castsShadow(i); })) return;
+    if (!ensureShadowMap()) return;
+    const glm::vec3 toSun = glm::length(lights_.sunDirection) > 1e-4f ? glm::normalize(lights_.sunDirection) : glm::vec3{0, 1, 0};
+    const float reach = std::clamp(lights_.shadowDistance, 2.0f, 500.0f);
+    const glm::vec3 right = glm::normalize(glm::cross(std::abs(toSun.y) > 0.99f ? glm::vec3{0, 0, 1} : glm::vec3{0, 1, 0}, toSun));
+    const glm::vec3 up = glm::cross(toSun, right);
+    // the map's texels stay at the same places in the world while the camera moves (no shimmering edges)
+    const float texel = 2.0f * reach / static_cast<float>(kShadowMapSize);
+    glm::vec3 middle = lights_.shadowFocus;
+    const float mx = glm::dot(middle, right), my = glm::dot(middle, up);
+    middle += right * (std::floor(mx / texel) * texel - mx) + up * (std::floor(my / texel) * texel - my);
+    const float behind = reach + 40.0f, beyond = reach + 10.0f;  // room for tall things toward the sun
+    const glm::mat4 lightViewProjection =
+        glm::ortho(-reach, reach, -reach, reach, 0.0f, behind + beyond) * glm::lookAt(middle + toSun * behind, middle, up);
+    shadowMatrix_ = glm::translate(glm::mat4{1.0f}, glm::vec3{0.5f}) * glm::scale(glm::mat4{1.0f}, glm::vec3{0.5f}) * lightViewProjection;
+    shadowTexelMeters_ = texel;
+
+    BindFramebuffer(kFramebuffer, shadowFbo_);
+    Viewport(0, 0, kShadowMapSize, kShadowMapSize);
+    Disable(kScissorTest);
+    Enable(kDepthTest);
+    DepthFunc(kLequal);
+    DepthMask(kTrue);
+    Clear(kDepthBufferBit);
+    Disable(kBlend);
+    Disable(kCullFace);
+    Enable(kPolygonOffsetFill);  // pushed a little away from the sun, more on slopes: surfaces do not shade themselves
+    PolygonOffset(2.0f, 4.0f);
+    ActiveTexture(kTexture0 + static_cast<GLenum>(kShadowTextureUnit));
+    BindTexture(kTexture2D, 0);  // (the map is not read while it is drawn)
+    ActiveTexture(kTexture0);
+    const glm::mat4 keptViewProjection = viewProjection_;
+    viewProjection_ = lightViewProjection;
+    ++uniformPass_;
+    UseProgram(program_);
+    currentProgram_ = program_;
+    uploadSceneUniforms(base_);
+    Uniform1f(uAlphaCutoff_, 0.5f);
+    const std::uint32_t calls = drawCalls_;
+    for (const DrawItem& item : items_)
+      if (castsShadow(item)) draw(item);
+    drawCalls_ = calls;  // (the frame's count is of what is seen)
+    Disable(kPolygonOffsetFill);
+    viewProjection_ = keptViewProjection;
+    BindFramebuffer(kFramebuffer, 0);
+    Viewport(0, 0, frameWidth_, frameHeight_);
+    shadowActive_ = true;
   }
 
   // An item drawn after the solid ones, mixed over what is behind it.
@@ -878,6 +1065,8 @@ class OpenGLRenderer final : public Renderer {
     UseProgram(program_);
     currentProgram_ = program_;
     uploadSceneUniforms(base_);
+    ActiveTexture(kTexture0 + static_cast<GLenum>(kShadowTextureUnit));
+    BindTexture(kTexture2D, shadowActive_ ? shadowTex_ : 0);
     ActiveTexture(kTexture0);
     Enable(kDepthTest);
     DepthFunc(kLequal);
@@ -910,6 +1099,7 @@ class OpenGLRenderer final : public Renderer {
   void endFrame() override {
     // The scene goes into its own target when the picture is treated afterwards (post process), or
     // when particles want to bounce off what the camera sees (they read this frame's depth next frame).
+    drawShadowMap();  // (only when the sun casts shadows)
     const bool passes = (needsPostPasses(post_) || wantSceneDepth_) && frameWidth_ >= 8 && frameHeight_ >= 8 && ensureTargets();
     if (passes) {
       BindFramebuffer(kFramebuffer, scene_.fbo);
@@ -941,6 +1131,7 @@ class OpenGLRenderer final : public Renderer {
     lastViewProjection_ = viewProjection_;
     lastEye_ = eye_;
     wantSceneDepth_ = false;
+    shadowActive_ = false;  // (pictures drawn off screen between frames have no shadows)
   }
 
   void drawOverlay() {
@@ -1069,6 +1260,7 @@ class OpenGLRenderer final : public Renderer {
     sceneDepth_ = 0;
     for (Target& t : half_) releaseTarget(t);
     for (Target& t : quarter_) releaseTarget(t);
+    for (Target& t : ao_) releaseTarget(t);
   }
 
   bool ensureTargets() {
@@ -1081,6 +1273,7 @@ class OpenGLRenderer final : public Renderer {
     targetsOk_ = CheckFramebufferStatus(kFramebuffer) == kFramebufferComplete;
     for (Target& t : half_) t = makeTarget(frameWidth_ / 2, frameHeight_ / 2);
     for (Target& t : quarter_) t = makeTarget(frameWidth_ / 4, frameHeight_ / 4);
+    for (Target& t : ao_) t = makeTarget(frameWidth_ / 2, frameHeight_ / 2);
     BindFramebuffer(kFramebuffer, 0);
     if (!targetsOk_) std::fprintf(stderr, "[Render] post process targets are not available; drawing without them\n");
     return targetsOk_;
@@ -1137,6 +1330,22 @@ class OpenGLRenderer final : public Renderer {
     downsample(scene_.tex, scene_.w, scene_.h, quarter_[0], p.bloomIntensity > 0.0f ? p.bloomThreshold : 2.0f);
     if (p.bloomIntensity > 0.0f) blur(quarter_, 1.0f * std::max(p.bloomRadius, 0.1f), 3);
 
+    const bool ao = p.aoIntensity > 0.0f;
+    if (ao) {  // how open each spot is, from the depth picture; blurred so the sample pattern does not show
+      UseProgram(aoProgram_);
+      auto ua = [this](const char* name) { return GetUniformLocation(aoProgram_, name); };
+      const glm::mat4 invViewProjection = glm::inverse(viewProjection_);
+      UniformMatrix4fv(ua("uInvViewProjection"), 1, kFalse, glm::value_ptr(invViewProjection));
+      UniformMatrix4fv(ua("uViewProjection"), 1, kFalse, glm::value_ptr(viewProjection_));
+      Uniform3fv(ua("uEye"), 1, glm::value_ptr(eye_));
+      Uniform1f(ua("uRadius"), std::clamp(p.aoRadius, 0.05f, 5.0f));
+      Uniform1i(ua("uDepth"), 0);
+      ActiveTexture(kTexture0);
+      BindTexture(kTexture2D, sceneDepth_);
+      fullscreen(&ao_[0]);
+      blur(ao_, 1.0f, 1);
+    }
+
     UseProgram(compositeProgram_);
     auto u = [this](const char* name) { return GetUniformLocation(compositeProgram_, name); };
     const glm::mat4 inv = glm::inverse(viewProjection_);
@@ -1153,8 +1362,13 @@ class OpenGLRenderer final : public Renderer {
     Uniform1f(u("uTemperature"), p.temperature);
     Uniform1f(u("uVignette"), p.vignette);
     Uniform3fv(u("uFilter"), 1, glm::value_ptr(p.colorFilter));
-    const GLuint inputs[4] = {scene_.tex, half_[0].tex, quarter_[0].tex, sceneDepth_};
-    for (int i = 3; i >= 0; --i) {
+    Uniform1f(u("uAOIntensity"), ao ? std::clamp(p.aoIntensity, 0.0f, 2.0f) : 0.0f);
+    Uniform1i(u("uTonemapper"), p.tonemapper);
+    Uniform1f(u("uChromatic"), std::clamp(p.chromaticAberration, 0.0f, 2.0f));
+    Uniform1f(u("uGrain"), std::clamp(p.filmGrain, 0.0f, 2.0f));
+    Uniform1f(u("uTime"), time_);
+    const GLuint inputs[5] = {scene_.tex, half_[0].tex, quarter_[0].tex, sceneDepth_, ao ? ao_[0].tex : whiteTexture_};
+    for (int i = 4; i >= 0; --i) {
       ActiveTexture(kTexture0 + static_cast<GLenum>(i));
       BindTexture(kTexture2D, inputs[i]);
     }
@@ -1227,11 +1441,16 @@ class OpenGLRenderer final : public Renderer {
   SceneLights lights_;
   PostProcessSettings post_;
   glm::vec3 eye_{0.0f};
-  GLuint downsampleProgram_ = 0, blurProgram_ = 0, compositeProgram_ = 0, fullscreenVao_ = 0;
+  GLuint downsampleProgram_ = 0, blurProgram_ = 0, compositeProgram_ = 0, aoProgram_ = 0, fullscreenVao_ = 0;
   Target scene_;
   GLuint sceneDepth_ = 0;
   bool targetsOk_ = false;
-  std::array<Target, 2> half_{}, quarter_{};
+  std::array<Target, 2> half_{}, quarter_{}, ao_{};
+  GLuint shadowFbo_ = 0, shadowTex_ = 0;  // the sun's shadow map (made the first time a sun casts shadows)
+  bool shadowOk_ = false;
+  bool shadowActive_ = false;             // this frame has a shadow map and its picture is being drawn
+  glm::mat4 shadowMatrix_{1.0f};          // world -> shadow map
+  float shadowTexelMeters_ = 0.03f;
   std::vector<GLMesh> meshes_;
   std::vector<GLuint> textures_;
   std::vector<DrawItem> items_;

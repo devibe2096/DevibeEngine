@@ -182,6 +182,17 @@ void Editor::captureThumbnail() {
   if (writePng(toUtf8(file), FastScenePanel::kThumbW, FastScenePanel::kThumbH, small)) fast_->thumbnailChanged(rel);
 }
 
+std::vector<std::uint8_t> Editor::grabScene(int& width, int& height) {
+  width = window_.framebufferWidth();
+  height = window_.framebufferHeight();
+  if (width <= 0 || height <= 0) return {};
+  const bool thumbnail = thumbnailWanted_;
+  thumbnailWanted_ = false;  // (this is not the moment for the Fast Scene picture)
+  render();
+  thumbnailWanted_ = thumbnail;
+  return renderer_.readPixels(width, height);
+}
+
 bool Editor::reloadHud() {
   std::string error;
   if (!hud_.loadFile(toUtf8(project_.uiDir() / "hud.ui.json"), &error)) {
@@ -1538,6 +1549,23 @@ void Editor::drawVolumeInspector(bool ja, scene::PostVolume& v, bool& done) {
   }
   if (ui::collapsingHeader(T(ja, "周辺を暗く", "Vignette"), ImGuiTreeNodeFlags_DefaultOpen))
     slider("強さ", "Intensity", &s.vignette, 0.0f, 1.0f);
+  if (ui::collapsingHeader(T(ja, "レンズ・フィルム", "Lens and film"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    const char* const curves[] = {T(ja, "なし", "None"), T(ja, "ACES（映画風）", "ACES (filmic)")};
+    int curve = std::clamp(s.tonemapper, 0, 1);
+    if (ImGui::Combo(T(ja, "トーンマッパー", "Tonemapper"), &curve, curves, 2)) {
+      s.tonemapper = curve;
+      done = true;
+    }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", T(ja, "ACES: とても明るい所が白く飛ばずに、なだらかに収まります（光るマテリアルやブルームと相性がよい）",
+                                "ACES: very bright parts roll off softly instead of being cut off"));
+    slider("色収差（端の色ずれ）", "Chromatic aberration", &s.chromaticAberration, 0.0f, 1.0f);
+    slider("フィルムグレイン（粒）", "Film grain", &s.filmGrain, 0.0f, 1.0f);
+  }
+  if (ui::collapsingHeader(T(ja, "すき間の陰（AO）", "Ambient occlusion"), ImGuiTreeNodeFlags_DefaultOpen)) {
+    slider("陰の強さ", "AO intensity", &s.aoIntensity, 0.0f, 2.0f);
+    slider("陰の広さ", "AO radius", &s.aoRadius, 0.1f, 2.0f, "%.2f m");
+  }
   ImGui::PopItemWidth();
 }
 
