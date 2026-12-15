@@ -47,10 +47,52 @@ function Step([string]$title, [scriptblock]$block) {
   if ($LASTEXITCODE -ne 0) { throw "失敗しました: $title" }
 }
 
+# The folder a build folder's CMakeCache.txt was made for, or $null when it is in the right place
+# (or not made yet). It is wrong after the whole project folder was moved: CMake then refuses to run.
+function Get-StaleCacheSource([string]$preset) {
+  $cache = Join-Path $root "build\$preset\CMakeCache.txt"
+  if (-not (Test-Path $cache)) { return $null }
+  $m = Select-String -Path $cache -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$' | Select-Object -First 1
+  if (-not $m) { return $null }
+  $made = $m.Matches[0].Groups[1].Value
+  try { if ([IO.Path]::GetFullPath($made).TrimEnd('\') -ieq [IO.Path]::GetFullPath($root).TrimEnd('\')) { return $null } } catch {}
+  return $made
+}
+
+# A build folder made in the old place cannot be used again. It is moved aside (not deleted) to
+# build\<preset>_old_<time>, and the build starts fresh. R's folder (default) asks first.
+function Repair-MovedBuild([string]$preset) {
+  $made = Get-StaleCacheSource $preset
+  if (-not $made) { return }
+  $dir = Join-Path $root "build\$preset"
+  Write-Host ''
+  Write-Host "build\$preset は前の場所 ($made) で作られたので、このままではビルドできません。" -ForegroundColor Yellow
+  if ($preset -eq 'default') {
+    Write-Host "build\$preset を build\${preset}_old_… に移して（消しません）、最初からビルドし直します。数分かかります。"
+    $a = Read-Host 'よければ Y、やめるなら Enter'
+    if ($a -notmatch '^[Yy]') { throw "やめました: build\$preset は前の場所のままです" }
+  }
+  $old = Join-Path $root ("build\{0}_old_{1}" -f $preset, (Get-Date -Format 'yyyyMMdd_HHmmss'))
+  Move-Item -LiteralPath $dir -Destination $old
+  Write-Host "移しました: $old （新しいビルドで動いたら消してかまいません）" -ForegroundColor Cyan
+}
+
 function Build([string]$preset, [string]$buildPreset) {
-  Step "準備 ($preset)" { & $cmake --preset $preset | Out-Null }
   # The build log is kept so the in-app code viewer can list errors and jump to them.
   $log = Join-Path $root 'build\last_build.log'
+  Repair-MovedBuild $preset
+  Write-Host ''
+  Write-Host "=== 準備 ($preset) ===" -ForegroundColor Cyan
+  # Windows PowerShell turns stderr lines into errors under 'Stop', so read them with 'Continue'
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $out = & $cmake --preset $preset 2>&1
+  $code = $LASTEXITCODE; $ErrorActionPreference = $eap
+  if ($code -ne 0) {
+    # show it and keep it in the log too (before, a failed "準備" left the old log there)
+    $out | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+    $out | ForEach-Object { "$_" } | Set-Content -LiteralPath $log -Encoding UTF8
+    throw "失敗しました: 準備 ($preset)"
+  }
   Step "ビルド ($buildPreset)" { & $cmake --build --preset $buildPreset -- /m /v:minimal /nologo "/flp:LogFile=$log;Verbosity=minimal;Encoding=UTF-8" }
 }
 
@@ -128,6 +170,8 @@ switch ($Task) {
       Write-Host ("exe の時刻   : " + $(if (Test-Path $exe) { (Get-Item $exe).LastWriteTime } else { 'なし' }))
       Write-Host ("一番新しいコード: " + $(if ($newest) { "$($newest.LastWriteTime)  $($newest.FullName)" } else { 'なし' }))
       Write-Host "起動中のエディター: $(if ($running) { "あり (PID $($running.Id))" } else { 'なし' })"
+      $stale = Get-StaleCacheSource 'default'
+      Write-Host ("build\default のキャッシュ: " + $(if ($stale) { "前の場所 ($stale) → ビルド前に build\default_old_… へ移す（R に Y/N で確認）" } else { 'OK' }))
       Write-Host ("するはずのこと: " + $(if ($needs) { 'ビルドしてから開く（run の窓を出す）' } else { 'そのまま開く' }))
       return
     }
