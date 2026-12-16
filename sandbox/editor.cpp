@@ -351,6 +351,9 @@ bool Editor::openScene(const fs::path& path) {
   selectNode(nodes::kNoNode);
   currentFile_ = path;
   dirty_ = false;
+  // a 2D or UI scene opens in the 2D view (it has no 3D world to look at), a 3D scene in the 3D view
+  view2DTouched_ = false;
+  setView2D(is2DScene());
   if (fast_ && !fast_->hasThumbnail(project::projectRelative(project_, path))) requestThumbnail();
   setStatus("読み込みました: " + toUtf8(path.filename()) +
             (skipped ? "（知らない種類 " + std::to_string(skipped) + " 個は飛ばしました）" : ""));
