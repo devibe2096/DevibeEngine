@@ -19,3 +19,6 @@ imgui.ini
 /tools/chase_rl/runs/
 /tools/chase_rl/train.log
 __pycache__/
+
+# editor caches inside projects (Fast Scene thumbnails ...)
+projects/*/.devibe/cache/
