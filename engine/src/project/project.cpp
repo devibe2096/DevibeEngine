@@ -36,7 +36,8 @@ bool readAll(const fs::path& p, std::string& out) {
 bool writeAll(const fs::path& p, const std::string& text) {
   std::error_code ec;
   fs::create_directories(p.parent_path(), ec);
-  const fs::path tmp = p.string() + ".tmp";
+  fs::path tmp = p;  // not p.string(): that mangles non-ASCII (e.g. Japanese) folder names on Windows
+  tmp += ".tmp";
   {
     std::ofstream f(tmp, std::ios::binary);
     if (!f) return false;

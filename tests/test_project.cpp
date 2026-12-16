@@ -70,6 +70,19 @@ TEST_CASE(new_project_in_a_japanese_folder_has_its_empty_stage) {
   CHECK(!fs::exists(dir / "scenes" / "main.scene.json.tmp"));
 }
 
+TEST_CASE(project_file_is_saved_in_a_folder_with_characters_the_ansi_code_page_lacks) {
+  // p.string() turns characters outside the system code page into '?', so the temp file could not be written
+  const fs::path dir = freshDir("x").parent_path() / fs::path(u8"遊び\U0001F3AE\u0394") / "MyGame";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  std::string error;
+  auto p = createProject(dir, "MyGame", "0.1", &error);
+  CHECK(p.has_value());
+  CHECK(isProjectFolder(dir));
+  CHECK(!fs::exists(dir / "project.devibe.json.tmp"));
+  fs::remove_all(dir.parent_path(), ec);
+}
+
 TEST_CASE(not_a_project) {
   const fs::path dir = freshDir("Empty");
   fs::create_directories(dir);
