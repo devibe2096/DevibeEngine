@@ -8,5 +8,14 @@ imgui.ini
 /logs/
 *.lnk
 
+# git worktrees for branch work (see AGENTS.md)
+/_worktrees/
+
 # editor pictures of scenes (Fast Scene), made again when missing
 .devibe/cache/
+
+# chase_rl: Python environment and training output (the exported JSON in projects/ is kept)
+/tools/chase_rl/.venv/
+/tools/chase_rl/runs/
+/tools/chase_rl/train.log
+__pycache__/

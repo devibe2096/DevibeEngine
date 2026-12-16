@@ -128,6 +128,7 @@ Editor::Editor(platform::Window& window, render::Renderer& renderer, ui::ImGuiLa
   fast_ = std::make_unique<FastScenePanel>(*this, renderer_);
   files_ = std::make_unique<FileSystemPanel>(*this, *fast_);
   console_ = std::make_unique<Console>(*this, root_);
+  package_ = std::make_unique<PackagePanel>(*this, renderer_);
   fast_->load();
   files_->load();
   loadPrefs();
@@ -652,6 +653,8 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::collisionSync(tree_);
     sandbox_modules::particlesStart();  // effects with autoplay begin from nothing
     sandbox_modules::sequencerStart(tree_);  // cutscenes with autoplay
+    sandbox_modules::stateTreeStart(tree_);  // state trees with autostart (before chase: it may take one over)
+    sandbox_modules::chaseStart(tree_, toUtf8(project_.dir));  // a tag game (ChaseArena2D), if the scene has one
     hud_.set("SpeedSlider", "value", static_cast<double>(playSpeed_));
     hud_.set("SpeedLabel", "text", "歩く速さ " + std::to_string(static_cast<int>(std::lround(playSpeed_))) + " m/秒");
   } else {
@@ -660,6 +663,8 @@ void Editor::setMode(Mode mode) {
     sandbox_modules::audioStop();
     sandbox_modules::sequencerStop();
     sandbox_modules::collisionReset();
+    sandbox_modules::chaseStop();
+    sandbox_modules::stateTreeStop();
     const bool wasDirty = dirty_;
     applyUndoState(playSnapshot_);
     dirty_ = wasDirty;
@@ -701,7 +706,7 @@ void Editor::update(float dt) {
   renderer_.setTime(time_);  // materials that move
   sandbox_modules::materialsUpdate(dt);
 
-  if (!typing) {
+  if (!typing && !gameMode_) {  // a packaged game has no editor keys
     if (in.pressed(Key::Tab) && !hud_.wantsKeyboard()) setMode(mode_ == Mode::Edit ? Mode::Play : Mode::Edit);
     if (in.pressed(Key::F1)) showPanels_ = !showPanels_;
     if (in.down(Key::LeftCtrl) && in.pressed(Key::Space)) showContent_ = !showContent_;
@@ -720,7 +725,7 @@ void Editor::update(float dt) {
   }
 
   gameInput_->update(in);
-  if (in.pressed(Key::F3) && mode_ == Mode::Play) hud_.visible = !hud_.visible;
+  if (in.pressed(Key::F3) && mode_ == Mode::Play && !gameMode_) hud_.visible = !hud_.visible;
   syncWorld();  // inspector / gizmo edits of last frame -> world, world moves -> nodes
   if (mode_ == Mode::Play) {
     updateHud();
@@ -731,6 +736,15 @@ void Editor::update(float dt) {
     for (const std::string& e : sandbox_modules::sequencerStep(tree_, dt, sequenced)) std::printf("[Sequence] %s\n", e.c_str());
     if (animated || sequenced) world_.push(reg_, assets_, tree_);  // tweens and tracks on 3D nodes move them in the world
     sandbox_modules::audioUpdate(tree_, camera_.position(), camera_.target - camera_.position());  // the camera hears
+    {
+      // the tag game: move_* moves the player (2D: y goes down, the actions' "up" is +y); not during a cutscene
+      const bool steer = !typing && !sandbox_modules::sequencerBlocksInput(tree_);
+      const glm::vec2 axis = steer ? gameInput_->state().vector("move_left", "move_right", "move_down", "move_up") : glm::vec2{0.0f};
+      bool chased = false;
+      for (const std::string& e : sandbox_modules::chaseStep(tree_, dt, {axis.x, -axis.y}, chased))
+        std::printf("[Chase] %s\n", e.c_str());
+    }
+    for (const std::string& e : sandbox_modules::stateTreeStep(tree_, dt)) std::printf("[StateTree] %s\n", e.c_str());
     updatePlay(dt);
     if (mode_ == Mode::Play) {  // (Esc in updatePlay goes back to editing)
       // The nodes follow what moved in the world this frame (the player, a carried block), so
@@ -838,7 +852,7 @@ void Editor::updatePlay(float dt) {
   const ImGuiIO& io = ImGui::GetIO();
   const bool typingInHud = hud_.wantsKeyboard() || in.pressed(Key::Enter);
   const bool typing = io.WantTextInput || typingInHud;
-  if (!typing && in.pressed(Key::Escape)) {
+  if (!typing && in.pressed(Key::Escape) && !gameMode_) {  // (a packaged game has no editor to go back to)
     setMode(Mode::Edit);
     return;
   }
@@ -1100,7 +1114,7 @@ void Editor::render() {
   }
   renderer_.endFrame();
   // the picture for Fast Scene: the 3D view only (the panels are drawn after this)
-  if (thumbnailWanted_ && mode_ == Mode::Edit) captureThumbnail();
+  if (thumbnailWanted_ && mode_ == Mode::Edit && !gameMode_) captureThumbnail();
 }
 
 // ---------------------------------------------------------------- UI
@@ -1238,6 +1252,7 @@ void Editor::drawDebugLines(const std::vector<sandbox_modules::DebugLine>& lines
 }
 
 void Editor::drawUi() {
+  if (gameMode_) return;  // a packaged game: only the game's own UI (drawn in render)
   const bool ja = imgui_.hasJapaneseFont();
   beginGizmoFrame();
   drawSequencerOverlays(ja);  // (the fade goes under the editor's own marks)
@@ -1286,8 +1301,11 @@ void Editor::drawUi() {
           sandbox_modules::sequencerPanel(host, &showSequencer_);
         }
       }
+      focus("###statetree");
+      if (showStateTree_) drawStateTreePanel(ja);
     }
   }
+  if (mode_ == Mode::Play) drawStateTreePanel(ja);  // the running tree over the game
   if (!docked) drawStatusBar(ja);  // while editing with panels, messages are in the status bar at the bottom
   if (mode_ == Mode::Edit) drawNewCodeNotice(ja);
   drawFilePopups(ja);
@@ -1305,6 +1323,7 @@ void Editor::drawUi() {
     sandbox_modules::EditorHost host = moduleHost(ja);
     sandbox_modules::materialEditor(host, &showMaterial_);
   }
+  package_->draw(ja);  // the packaging window (File > Package ...)
   drawViewportToolbar(ja);
   if (mode_ == Mode::Edit && !view2D_ && show_.axes) {
     // corner axes, bottom right above the status bar
@@ -1327,10 +1346,11 @@ void Editor::drawUi() {
 }
 
 // The editor's layout, made again every time the editor opens (older saved layouts in imgui.ini
-// are not used for these panels). The whole window is one dock area like Unreal's editor:
-//   right, full height : 道具 | アウトライナー | Fast Scene | 詳細   (tabs)
-//   bottom             : コンテンツ | FileSystem                    (tabs)
-//   the rest           : the game view (nothing covers it, no gaps between panels)
+// are not used for these panels). The whole window is one dock area like Unreal's editor.
+//   Godot-like (the default): left シーン | 配置 over FileSystem | Fast Scene, right インスペクター
+//   Unreal-like             : left 配置, right シーン | Fast Scene over インスペクター
+//   bottom (both)           : コンテンツ | コンソール | シーケンサー | ステートツリー (tabs)
+//   the rest                : the game view (nothing covers it, no gaps between panels)
 // Tabs can still be dragged elsewhere while the editor is open.
 void Editor::buildDefaultDocking() {
   dockBuilt_ = true;
@@ -1360,7 +1380,7 @@ void Editor::buildDefaultDocking() {
     for (const char* w : {"###outliner", FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("###details", rightBottom);
     ImGui::DockBuilderDockWindow("###tools", left);
-    for (const char* w : {"###content", Console::kWindowId, FileSystemPanel::kWindowId, sandbox_modules::kSequencerWindowId})
+    for (const char* w : {"###content", Console::kWindowId, FileSystemPanel::kWindowId, sandbox_modules::kSequencerWindowId, "###statetree"})
       ImGui::DockBuilderDockWindow(w, bottom);
     if (ImGuiDockNode* rt = ImGui::DockBuilderGetNode(rightTop)) rt->SelectedTabId = ImHashStr("###outliner");
   } else {
@@ -1374,7 +1394,8 @@ void Editor::buildDefaultDocking() {
     for (const char* w : {FileSystemPanel::kWindowId, FastScenePanel::kWindowId}) ImGui::DockBuilderDockWindow(w, leftBottom);
     ImGui::DockBuilderDockWindow("###details", right);
     if (ImGuiDockNode* lt = ImGui::DockBuilderGetNode(leftTop)) lt->SelectedTabId = ImHashStr("###outliner");  // scene tree in front
-    for (const char* w : {"###content", Console::kWindowId, sandbox_modules::kSequencerWindowId}) ImGui::DockBuilderDockWindow(w, bottom);
+    for (const char* w : {"###content", Console::kWindowId, sandbox_modules::kSequencerWindowId, "###statetree"})
+      ImGui::DockBuilderDockWindow(w, bottom);
   }
   ImGui::DockBuilderFinish(root);
   if (!focusPanel_) focusPanel_ = "###outliner";  // the scene tree in front at start

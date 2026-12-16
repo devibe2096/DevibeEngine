@@ -181,7 +181,7 @@ void Editor::savePrefs() const {
 void Editor::setLayout(Layout layout) {
   layout_ = layout;
   dockBuilt_ = false;  // made again next frame
-  showTools_ = showOutliner_ = showDetails_ = showContent_ = showConsole_ = showFiles_ = showFast_ = showSequencer_ = true;
+  showTools_ = showOutliner_ = showDetails_ = showContent_ = showConsole_ = showFiles_ = showFast_ = showSequencer_ = showStateTree_ = true;
   savePrefs();
   setStatus(layout == Layout::Unreal ? "パネルを Unreal 風に並べました（右にアウトライナーと詳細）"
                                      : "パネルを Godot 風に並べました（左にシーン、右にインスペクター）");
@@ -293,6 +293,11 @@ void Editor::drawMenuBar(bool ja) {
       ImGui::TextDisabled("exports/%s", toUtf8(exportDir().filename()).c_str());
       ImGui::EndMenu();
     }
+    // like Unreal's Platforms > Package Project
+    if (ImGui::MenuItem(T(ja, "パッケージ化（配布用ビルド）…", "Package (builds to share)..."))) package_->open();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", T(ja, "Windows 向けの配布用ビルドを書き出します\n（フォルダー・zip・インストーラー・Steam 用フォルダー）",
+                                "Export Windows builds: folder, zip, installer, Steam folder"));
     ImGui::Separator();
     if (ImGui::MenuItem(T(ja, "プロジェクトのフォルダーを開く", "Open the project folder"))) openWithSystem(project_.dir);
     if (ImGui::MenuItem(T(ja, "プロジェクトを切り替える…", "Switch project..."))) switchProject_ = true;
@@ -338,6 +343,10 @@ void Editor::drawMenuBar(bool ja) {
     if (sandbox_modules::hasMaterials() && ImGui::MenuItem(T(ja, "マテリアルエディター（ノードで材質を作る）", "Material editor (materials made of nodes)"), nullptr, showMaterial_)) {
       showMaterial_ = !showMaterial_;
       if (showMaterial_) materialFocus_ = 2;
+    }
+    if (sandbox_modules::stateTreeAvailable() && ImGui::MenuItem(T(ja, "ステートツリー", "State tree"), nullptr, showStateTree_)) {
+      showStateTree_ = !showStateTree_;
+      if (showStateTree_) focusPanel("###statetree");
     }
     ImGui::Separator();
     if (ImGui::BeginMenu(T(ja, "レイアウト", "Layout"))) {

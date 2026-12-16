@@ -4,6 +4,7 @@
 // -DDEVIBE_MODULE_<NAME>=OFF only changes this file's #if branches (docs/modules.md).
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -235,5 +236,35 @@ void materialEditor(EditorHost& host, bool* open);
 void materialEditorOpen(const std::string& path);
 // True once after something asked for the material editor to be shown (the editor then opens and focuses it).
 bool materialEditorWanted();
+
+// The tag game in play (chase module). moveAxis: x right, y down. chaseStep returns texts like
+// "caught 1 (3.2 s)" and sets `changed` when it moved nodes.
+void chaseStart(devibe::nodes::SceneTree& tree, const std::string& projectDir);
+std::vector<std::string> chaseStep(devibe::nodes::SceneTree& tree, float dt, glm::vec2 moveAxis, bool& changed);
+void chaseStop();
+
+// State trees in play (statetree module): StateTree nodes with autostart run by themselves; a chase
+// enemy with the "ステートツリー" brain drives its own. stateTreeStep returns log lines.
+void stateTreeStart(devibe::nodes::SceneTree& tree);
+std::vector<std::string> stateTreeStep(devibe::nodes::SceneTree& tree, float dt);
+void stateTreeStop();
+bool stateTreeAvailable();  // the module is built
+
+// What the state tree panel shows about one tree, without knowing the module's types.
+struct StateTreeView {
+  bool playing = false;          // a runner exists (play mode)
+  std::string status;            // 動いている / 成功 / 失敗
+  std::string activeText;        // "Hunt/Learned"
+  std::vector<devibe::nodes::NodeId> active;           // State nodes, top first
+  std::map<devibe::nodes::NodeId, float> stateTime;    // seconds in each active state
+  std::map<devibe::nodes::NodeId, std::string> taskText;  // task node -> "動いている 1.2 秒" / "成功"
+  std::vector<std::pair<std::string, float>> params;
+  std::vector<std::string> problems;  // what is wrong in the tree (also while editing)
+  int transitions = 0;
+  float totalTime = 0.0f;
+};
+bool stateTreeView(const devibe::nodes::SceneTree& tree, devibe::nodes::NodeId treeNode, StateTreeView& out);
+// Sends an event to a tree in play. False when it is not running.
+bool stateTreeSend(devibe::nodes::NodeId treeNode, const std::string& event);
 
 }  // namespace sandbox_modules

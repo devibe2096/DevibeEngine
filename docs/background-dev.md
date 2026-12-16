@@ -57,6 +57,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `frames N` | ゲームを N フレーム進める（`--run` の同じ行のあとのコマンドは、進め終わってから動く） |
 | `screenshot ファイル.png` | 画面を保存 |
 | `export [フォルダー]` | 他のエンジン向けに書き出す |
+| `package` / `package set KEY VALUE` / `package check` / `package export` | 配布用ビルド（フォルダー・zip・インストーラー・Steam 用）を書き出す。くわしくは [packaging.md](packaging.md) |
 | `expect count N` | 物の数が N でなければ失敗（テスト用） |
 | `tree` / `classes` | ノードの木 / 足せるノードの種類（モジュール名つき） |
 | `add 種類 [親] [名前]` / `node パス` | ノードを足す / 選ぶ（パスは `Scene/HUD/Menu` の形） |
@@ -66,6 +67,7 @@ printf 'status\nlist\nquit\n' | build/dev/bin/Release/DevibeSandbox.exe --consol
 | `rect パス` | UI の部品の四角（画面 1280×720 での位置と大きさ） |
 | `uiclick パス` | プレイ中に UI のボタン・チェックを押す |
 | `modules` | 入っているモジュール |
+| `st` / `st event パス 名前` / `expect state パス 状態名` | ステートツリーの様子 / イベントを送る / その状態が動いているか（[statetree.md](statetree.md)） |
 | `sound パス` / `expect playing パス [false]` | 音のノードを鳴らす / 鳴っているか（ウィンドウなしでは無音で混ぜるだけ） |
 | `expect nodes N` / `expect prop パス プロパティ 値` / `expect rect パス x y 幅 高さ` | 違えば失敗（テスト用） |
 | `collision` / `trace …` / `events` / `player X Y Z` / `expect trace・overlap・event・near …` | 当たり判定（[collision.md](collision.md)） |

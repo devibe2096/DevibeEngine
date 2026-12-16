@@ -46,6 +46,8 @@ struct Window::Impl {
   GLFWwindow* handle = nullptr;
   float pendingScroll = 0.0f;
   std::u32string pendingText;
+  bool fullscreen = false;
+  int windowedX = 0, windowedY = 0, windowedW = 1280, windowedH = 720;  // where the window was before full screen
 };
 
 std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
@@ -63,6 +65,7 @@ std::unique_ptr<Window> Window::create(const WindowDesc& desc) {
   glfwWindowHint(GLFW_VISIBLE, desc.visible ? GLFW_TRUE : GLFW_FALSE);
   glfwWindowHint(GLFW_SAMPLES, 4);
   glfwWindowHint(GLFW_DECORATED, desc.decorated ? GLFW_TRUE : GLFW_FALSE);
+  glfwWindowHint(GLFW_RESIZABLE, desc.resizable ? GLFW_TRUE : GLFW_FALSE);
 
   GLFWwindow* handle = glfwCreateWindow(desc.width, desc.height, desc.title, nullptr, nullptr);
   if (!handle) {
@@ -166,6 +169,23 @@ void Window::centerOnScreen() {
 }
 void Window::show() { glfwShowWindow(impl_->handle); }
 void Window::focus() { glfwFocusWindow(impl_->handle); }
+
+void Window::setFullscreen(bool fullscreen) {
+  if (fullscreen == impl_->fullscreen) return;
+  GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+  const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+  if (!mode) return;
+  if (fullscreen) {
+    glfwGetWindowPos(impl_->handle, &impl_->windowedX, &impl_->windowedY);
+    glfwGetWindowSize(impl_->handle, &impl_->windowedW, &impl_->windowedH);
+    // the screen's own size and rate: nothing flickers and Alt+Tab stays quick
+    glfwSetWindowMonitor(impl_->handle, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+  } else {
+    glfwSetWindowMonitor(impl_->handle, nullptr, impl_->windowedX, impl_->windowedY, impl_->windowedW, impl_->windowedH, 0);
+  }
+  impl_->fullscreen = fullscreen;
+}
+bool Window::fullscreen() const { return impl_->fullscreen; }
 
 void* Window::nativeHandle() const { return impl_->handle; }
 

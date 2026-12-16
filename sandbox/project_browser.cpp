@@ -7,18 +7,13 @@
 
 #include "devibe/version.h"
 #include "os_open.h"
+#include "text_util.h"
 
 namespace devibe::app {
 
 namespace fs = std::filesystem;
 
 namespace {
-std::string toUtf8(const fs::path& p) {
-  const std::u8string s = p.u8string();
-  return {s.begin(), s.end()};
-}
-fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-const char* T(bool ja, const char* j, const char* e) { return ja ? j : e; }
 
 bool inputText(const char* label, std::string& value) {
   char buf[512];

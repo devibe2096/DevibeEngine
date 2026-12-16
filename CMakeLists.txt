@@ -21,9 +21,11 @@ include(DevibeModules)
 
 add_subdirectory(engine)
 add_subdirectory(engine/modules)
+add_subdirectory(engine/packaging)
 add_subdirectory(sandbox)
 
 if(DEVIBE_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+  add_subdirectory(tests/packaging)
 endif()

@@ -1,4 +1,4 @@
-add_executable(DevibeSandbox main.cpp editor.cpp editor.h editor_shell.cpp code_viewer.cpp code_viewer.h os_open.cpp os_open.h input_panel.cpp input_panel.h view_axes.cpp view_axes.h gizmo.cpp gizmo.h splash.cpp splash.h project_browser.cpp project_browser.h fast_scene_panel.cpp fast_scene_panel.h filesystem_panel.cpp filesystem_panel.h console.cpp console.h scene_dock.cpp inspector.cpp view_nav.cpp console_nodes.cpp view_2d.cpp modules.cpp modules.h module_editors.h collision_editor.cpp particles_editor.cpp sequencer_editor.cpp material_editor.cpp)
+add_executable(DevibeSandbox main.cpp editor.cpp editor.h editor_shell.cpp code_viewer.cpp code_viewer.h os_open.cpp os_open.h input_panel.cpp input_panel.h view_axes.cpp view_axes.h gizmo.cpp gizmo.h splash.cpp splash.h project_browser.cpp project_browser.h fast_scene_panel.cpp fast_scene_panel.h filesystem_panel.cpp filesystem_panel.h console.cpp console.h scene_dock.cpp inspector.cpp view_nav.cpp console_nodes.cpp view_2d.cpp modules.cpp modules.h module_editors.h collision_editor.cpp particles_editor.cpp sequencer_editor.cpp material_editor.cpp state_tree_panel.cpp)
 target_link_libraries(DevibeSandbox PRIVATE devibe_runtime devibe_imguizmo)
 devibe_set_warnings(DevibeSandbox)
 devibe_link_modules(DevibeSandbox)
@@ -60,3 +60,6 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.devibe.engine"
     MACOSX_BUNDLE_ICON_FILE devibe.icns)
 endif()
+
+# Packaging: the export window and running as a packaged game (docs/packaging.md).
+include(${CMAKE_CURRENT_SOURCE_DIR}/packaging/packaging.cmake)

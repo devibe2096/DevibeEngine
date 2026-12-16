@@ -13,6 +13,7 @@ struct WindowDesc {
   bool vsync = true;
   bool decorated = true;  // false: no title bar or border (used for the splash screen)
   bool centered = false;  // put the window in the middle of the main screen
+  bool resizable = true;  // false: the edges cannot be dragged (packaged games can ask for this)
 };
 
 // OS window + keyboard. Implemented with GLFW (Windows / Linux / macOS).
@@ -44,6 +45,9 @@ class Window {
   void centerOnScreen();
   void show();
   void focus();
+  // The whole main screen without a border (and back to the window as it was).
+  void setFullscreen(bool fullscreen);
+  bool fullscreen() const;
 
   void* nativeHandle() const;                   // GLFWwindow*
   ProcAddressLoader graphicsProcLoader() const;  // for the OpenGL backend

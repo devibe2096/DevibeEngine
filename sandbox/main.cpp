@@ -32,7 +32,8 @@
 //   --panels-demo       Fast Scene and FileSystem panels in a fresh project in the temp folder:
 //                       add scenes, pictures, duplicate, groups, reorder, check marks, edit / run,
 //                       back / forward, filter, folder colors (self test)
-//   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem (screenshots)
+//   --panel NAME        bring a tab to the front: tools, outliner, fastscene, details, content, filesystem,
+//                       console, statetree (screenshots)
 //   --console           no visible window: read console commands (help, status, list, place, save,
 //                       screenshot ...) line by line from the keyboard or a pipe (docs/background-dev.md)
 //   --run "a; b; c"     same, but run these commands and stop. Exit code 1 if one failed
@@ -69,6 +70,7 @@
 #include "os_open.h"
 #include "splash.h"
 #include "project_browser.h"
+#include "packaging/player.h"
 #include "devibe/project/project.h"
 #include "devibe/project/editor_panels.h"
 
@@ -599,7 +601,7 @@ int runEditor(const Options& opt, platform::Window& window_, render::Renderer& r
   int exported = 0;
   if (!opt.exportDir.empty()) exported = editor.exportForOtherEngines(fs::absolute(opt.exportDir));
   if (!opt.panel.empty()) {
-    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console"})
+    for (const char* id : {"###tools", "###outliner", "###fastscene", "###details", "###content", "###filesystem", "###console", "###sequencer", "###statetree"})
       if (opt.panel == id + 3) editor.focusPanel(id);
   }
   if (opt.codeTab >= 0) editor.showCodeViewer(true, opt.codeTab);
@@ -870,6 +872,8 @@ int main(int argc, char** argv) {
   for (const std::string& a : wideArgs) utf8Argv.push_back(const_cast<char*>(a.c_str()));
   if (static_cast<int>(utf8Argv.size()) == argc) argv = utf8Argv.data();
 #endif
+  // A packaged game (game.devibe.json next to this program): run it, not the editor.
+  if (const auto gameExit = app::runPackagedGame(argc, argv)) return *gameExit;
   const Options opt = parseOptions(argc, argv);
   const fs::path root = findProjectRoot(opt, argv[0]);
 

@@ -27,9 +27,13 @@
 #include "devibe/scene/scene_data.h"
 #include "devibe/scene/scene_world.h"
 #include "gizmo.h"
+#include "packaging/package_panel.h"
 
 namespace devibe::platform {
 class Window;
+}
+namespace sandbox_modules {
+struct StateTreeView;
 }
 namespace devibe::render {
 class Renderer;
@@ -218,6 +222,13 @@ class Editor {
   // scene dock and inspector (scene_dock.cpp, inspector.cpp)
   void drawSceneDock(bool ja);
   void drawNodeInspector(bool ja);
+  // state tree panel (state_tree_panel.cpp): a tab while editing, floating over the game in play
+  void drawStateTreePanel(bool ja);
+  void drawStateTreeBody(bool ja, nodes::NodeId treeId, const sandbox_modules::StateTreeView& v, bool live);
+  nodes::NodeId currentStateTree();
+  nodes::NodeId stTree_ = nodes::kNoNode;
+  nodes::NodeId stScrolledTo_ = nodes::kNoNode;  // the selected row the panel last scrolled to
+  bool showStateTree_ = true, showStateTreeOverlay_ = true;
   void drawAddNodePopup(bool ja);
   void drawSceneSettings(bool ja);
   bool inspectProperty(bool ja, nodes::Node& n, const nodes::PropertyInfo& p);  // true when an edit finished
@@ -396,6 +407,15 @@ public:
   float jumpTime_ = -1.0f;  // seconds since the jump started (-1 = on the ground)
   bool alwaysRun_ = false;
   void updateHud();
+
+  // Packaging (sandbox/packaging): the export window, and "this is a packaged game" (no editor
+  // panels or editor keys, play never goes back to editing).
+  std::unique_ptr<PackagePanel> package_;
+  bool gameMode_ = false;
+ public:
+  PackagePanel& packaging() { return *package_; }
+  void setGameMode(bool on) { gameMode_ = on; }
+  bool gameMode() const { return gameMode_; }
 };
 
 }  // namespace devibe::app

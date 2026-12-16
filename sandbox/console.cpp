@@ -15,6 +15,7 @@
 #include "devibe/version.h"
 #include "editor.h"
 #include "os_open.h"
+#include "packaging/console_package.h"
 
 namespace devibe::app {
 namespace {
@@ -98,7 +99,7 @@ constexpr const char* kHelp =
     "  undo / redo\n"
     "  new [2d] / open ファイル / save [ファイル]   （new 2d は空の 2D シーン。ファイルはプロジェクトのフォルダーから見た場所でもよい）\n"
     "  layout godot / layout unreal   パネルの並び\n"
-    "  panel 名前                 タブを前に出す（tools outliner fastscene details content filesystem console sequencer）\n"
+    "  panel 名前                 タブを前に出す（tools outliner fastscene details content filesystem console sequencer statetree）\n"
     "  play / edit                プレイモード / 編集モード\n"
     "  frames N                   ゲームを N フレーム進める（コマンドから使うとき）\n"
     "  screenshot ファイル        いまの画面を PNG で保存\n"
@@ -141,7 +142,9 @@ constexpr const char* kHelp =
     "  post パス 設定 値...       見た目の箱の設定を変える（例: post PostVolume lens.tonemapper aces / post PostVolume bloom.intensity 0.5）\n"
     "  shade X Y Z                絵の、その場所が映っている所の明るさ（0 黒 〜 1 白。パネルなしの絵で測る）\n"
     "  expect shade X Y Z 最小 最大 / expect brighter X1 Y1 Z1 X2 Y2 Z2 [差]   明るさが範囲内か / 1 つめが 2 つめより明るいか（テスト用）\n"
-    "  clear                      この画面を消す\n"
+    "  st / st event パス 名前     ステートツリーの様子 / プレイ中の木にイベントを送る\n"
+    "  expect state パス 状態名    その状態が動いていなければ失敗（テスト用）\n"
+    "  clear                     この画面を消す\n"
     "  quit                       終わる（--console のときだけ）";
 
 }  // namespace
@@ -211,6 +214,11 @@ bool Console::runOne(const std::vector<std::string>& a) {
   {
     bool handled = false;
     const bool r = runNodeCommand(a, handled);
+    if (handled) return r;
+  }
+  {  // "package ...": builds to share (sandbox/packaging/console_package.cpp)
+    bool handled = false;
+    const bool r = runPackageCommand(ed_, a, handled, [this](const std::string& text, int kind) { print(text, kind); });
     if (handled) return r;
   }
   if (c == "status") {
@@ -301,15 +309,15 @@ bool Console::runOne(const std::vector<std::string>& a) {
     return true;
   }
   if (c == "panel") {
-    static const char* const kPanels[] = {"###tools",   "###outliner",   "###fastscene", "###details",
-                                          "###content", "###filesystem", "###console",   "###sequencer"};
+    static const char* const kPanels[] = {"###tools",   "###outliner",   "###fastscene", "###details", "###content",
+                                          "###filesystem", "###console", "###sequencer", "###statetree"};
     for (const char* id : kPanels) {
       if (a.size() >= 2 && a[1] == id + 3) {
         ed_.focusPanel(id);
         return true;
       }
     }
-    return fail("使い方: panel tools / outliner / fastscene / details / content / filesystem / console / sequencer");
+    return fail("使い方: panel tools / outliner / fastscene / details / content / filesystem / console / sequencer / statetree");
   }
   if (c == "open") {
     if (a.size() < 2) return fail("使い方: open ファイル");
